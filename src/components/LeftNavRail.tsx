@@ -1,49 +1,34 @@
 import {
   Award,
-  Building2,
+  Bell,
   Coins,
-  Factory,
   FlaskConical,
   Globe2,
-  Home,
-  Landmark,
   LayoutDashboard,
-  Route,
-  ShieldCheck,
-  TrainFront,
 } from 'lucide-react';
 import { useGameStore, type NavDrawerTab } from '../store/gameStore';
-import type { BuildingCategory } from '../game/types';
 
 export function LeftNavRail() {
   const activeDrawer = useGameStore((s) => s.activeDrawer);
-  const activeCategory = useGameStore((s) => s.activeCategory);
-  const toolMode = useGameStore((s) => s.toolMode);
+  const showNotifications = useGameStore((s) => s.showNotifications);
+  const notifications = useGameStore((s) => s.notifications);
   const setActiveDrawer = useGameStore((s) => s.setActiveDrawer);
-  const setActiveCategory = useGameStore((s) => s.setActiveCategory);
+  const toggleNotifications = useGameStore((s) => s.toggleNotifications);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   const drawerButtons: Array<{ id: Exclude<NavDrawerTab, null>; label: string; icon: typeof LayoutDashboard }> = [
     { id: 'overview', label: 'City Overview', icon: LayoutDashboard },
-    { id: 'economy', label: 'Economy & Loans', icon: Coins },
+    { id: 'economy', label: 'Economy & Treasury', icon: Coins },
     { id: 'research', label: 'Research Tree', icon: FlaskConical },
     { id: 'achievements', label: 'Achievements', icon: Award },
     { id: 'kingdoms', label: 'Kingdoms & Online', icon: Globe2 },
   ];
 
-  const categoryButtons: Array<{ id: BuildingCategory; label: string; icon: typeof Home }> = [
-    { id: 'roads', label: 'Roads & Bridges', icon: Route },
-    { id: 'residential', label: 'Residential', icon: Home },
-    { id: 'commercial', label: 'Commercial', icon: Building2 },
-    { id: 'industrial', label: 'Industrial', icon: Factory },
-    { id: 'infrastructure', label: 'Public Services', icon: ShieldCheck },
-    { id: 'transportation', label: 'Transportation', icon: TrainFront },
-    { id: 'landmarks', label: 'Parks & Landmarks', icon: Landmark },
-  ];
-
   return (
-    <aside
+    <nav
       aria-label="Primary city navigation"
-      className="uk-panel fixed left-3 top-[68px] z-20 w-[52px] rounded-2xl py-2.5 flex flex-col items-center gap-1"
+      className="fixed left-3 top-[68px] z-20 flex items-center gap-1.5"
     >
       {drawerButtons.map((btn) => {
         const Icon = btn.icon;
@@ -54,38 +39,32 @@ export function LeftNavRail() {
             onClick={() => setActiveDrawer(btn.id)}
             title={btn.label}
             aria-label={btn.label}
-            className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all ${
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
               active
                 ? 'uk-gold-btn'
-                : 'text-[#3a3129] hover:bg-[#e7dcc7]'
+                : 'uk-icon-btn'
             }`}
           >
-            <Icon className="w-[17px] h-[17px]" />
+            <Icon className="w-[18px] h-[18px]" />
           </button>
         );
       })}
 
-      <div className="w-6 h-px bg-[#2f2822]/25 my-1.5" aria-hidden="true" />
-
-      {categoryButtons.map((btn) => {
-        const Icon = btn.icon;
-        const active = toolMode === 'build' && activeCategory === btn.id;
-        return (
-          <button
-            key={btn.id}
-            onClick={() => setActiveCategory(btn.id)}
-            title={btn.label}
-            aria-label={btn.label}
-            className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all ${
-              active
-                ? 'bg-[#c95f36]/18 text-[#a6421d] ring-1 ring-[#c95f36]'
-                : 'text-[#5b5045] hover:bg-[#e7dcc7] hover:text-[#2a241f]'
-            }`}
-          >
-            <Icon className="w-[17px] h-[17px]" />
-          </button>
-        );
-      })}
-    </aside>
+      <button
+        onClick={toggleNotifications}
+        title="Notifications"
+        aria-label="Notifications"
+        className={`relative w-10 h-10 rounded-full flex items-center justify-center transition-all ${
+          showNotifications ? 'uk-gold-btn' : 'uk-icon-btn'
+        }`}
+      >
+        <Bell className="w-[18px] h-[18px]" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-0.5 bg-[#c95f36] border-[1.5px] border-[#2f2822] text-[#fffaf2] text-[9px] font-bold rounded-full flex items-center justify-center leading-none">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
+        )}
+      </button>
+    </nav>
   );
 }

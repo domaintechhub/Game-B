@@ -29,7 +29,7 @@ export function BuildingInspector() {
   return (
     <aside
       aria-label="Selected building details"
-      className="uk-panel fixed right-3 top-[68px] z-20 w-[274px] rounded-2xl overflow-hidden"
+      className="uk-panel fixed right-[66px] top-[70px] z-20 w-[264px] rounded-2xl overflow-hidden"
     >
       <div className="px-4 py-3 border-b border-[#2f2822]/18 bg-[#efe6d5] flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -56,9 +56,9 @@ export function BuildingInspector() {
               <span className="text-[#a6421d] font-bold">Under Construction</span>
               <span className="font-mono-num text-[#2a241f] font-semibold">{Math.round(b.progress * 100)}%</span>
             </div>
-            <div className="h-2 bg-[#e3d6bf] border border-[#2f2822]/30 rounded overflow-hidden">
+            <div className="uk-hatch-track h-[10px]">
               <div
-                className="h-full bg-[#c95f36] transition-all duration-150"
+                className="uk-hatch-coral h-full transition-all duration-150"
                 style={{ width: `${Math.round(b.progress * 100)}%` }}
               />
             </div>

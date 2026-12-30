@@ -3,14 +3,19 @@ import { useGameStore } from '../store/gameStore';
 
 export function NotificationPanel() {
   const open = useGameStore((s) => s.showNotifications);
+  const activeDrawer = useGameStore((s) => s.activeDrawer);
   const notifications = useGameStore((s) => s.notifications);
   const toggleNotifications = useGameStore((s) => s.toggleNotifications);
   const markAllNotificationsRead = useGameStore((s) => s.markAllNotificationsRead);
 
   if (!open) return null;
 
+  const posClass = activeDrawer
+    ? 'right-[66px] top-[70px]'
+    : 'left-3 bottom-[92px]';
+
   return (
-    <div className="uk-panel fixed right-3 top-[68px] z-30 w-[328px] max-h-[390px] rounded-2xl flex flex-col overflow-hidden">
+    <div className={`uk-panel fixed ${posClass} z-30 w-[308px] max-h-[340px] rounded-2xl flex flex-col overflow-hidden`}>
       <div className="px-3.5 py-2.5 border-b border-[#2f2822]/18 bg-[#efe6d5] flex items-center justify-between">
         <span className="text-xs font-bold text-[#2a241f] tracking-wide">Notifications</span>
         <div className="flex items-center gap-1.5">

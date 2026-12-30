@@ -236,11 +236,19 @@ function UniversalKingGame() {
 
   const buildType = useGameStore((s) => s.buildType);
   const toolMode = useGameStore((s) => s.toolMode);
-  const activeHint =
-    toolMode === 'build' ? BUILDING_CATALOG[buildType]?.name : null;
+  const isVisiting = useGameStore((s) => s.isVisiting);
+  const activeHint = isVisiting
+    ? 'Viewing another kingdom · Click any tile to send a ping'
+    : toolMode === 'build'
+      ? BUILDING_CATALOG[buildType]?.name
+      : toolMode === 'expand'
+        ? 'Click a highlighted border sector to expand your kingdom'
+        : toolMode === 'demolish'
+          ? 'Click any road or building to bulldoze (50% refund)'
+          : null;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0b1018]">
+    <div className="relative w-full h-full overflow-hidden bg-[#dcebf7]">
       {/* Dedicated WebGL Mount Container */}
       <div
         ref={mountRef}
@@ -250,14 +258,14 @@ function UniversalKingGame() {
 
       {/* Graceful WebGL fallback */}
       {webglLost && (
-        <div className="absolute inset-0 z-50 bg-[#0b1018] flex flex-col items-center justify-center p-6 text-center">
-          <h1 className="font-display text-2xl text-[#D4A24C] mb-2">Graphics Context Lost</h1>
-          <p className="text-sm text-slate-300 mb-4 max-w-md">
+        <div className="absolute inset-0 z-50 bg-[#f8f2e6] flex flex-col items-center justify-center p-6 text-center">
+          <h1 className="font-display text-2xl font-bold text-[#2a241f] mb-2">Graphics Context Lost</h1>
+          <p className="text-sm text-[#5c5147] mb-4 max-w-md">
             Your city progress is saved. Reload to restore the interactive 3D simulation viewport.
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="px-4 py-2 rounded bg-[#D4A24C] text-[#0B1018] text-sm font-semibold"
+            className="uk-gold-btn px-4 py-2 rounded-lg text-sm font-semibold"
           >
             Restore Viewport
           </button>
@@ -277,8 +285,14 @@ function UniversalKingGame() {
       <LeftNavRail />
 
       {activeHint && (
-        <div className="pointer-events-none fixed left-1/2 -translate-x-1/2 top-[60px] z-10 px-3 py-1 rounded bg-[#0b1018]/80 border border-white/10 text-[11px] text-slate-200 whitespace-nowrap">
-          Placing: <span className="text-[#F2CA7E] font-medium">{activeHint}</span> · Press R to rotate · Esc to cancel
+        <div className="uk-panel pointer-events-none fixed left-1/2 -translate-x-1/2 top-[68px] z-10 px-3.5 py-1 rounded-full text-[11px] font-medium text-[#3a3129] whitespace-nowrap">
+          {toolMode === 'build' && !isVisiting ? (
+            <>
+              Placing: <span className="text-[#c95f36] font-bold">{activeHint}</span> · R to rotate · Esc to cancel
+            </>
+          ) : (
+            <span className={toolMode === 'demolish' ? 'text-rose-700 font-semibold' : ''}>{activeHint}</span>
+          )}
         </div>
       )}
 

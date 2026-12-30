@@ -63,6 +63,114 @@
   border-color: #c95f36;
 }
 
+/* Hand-hatched illustrated progress bar fills matching the parchment menu style */
+.uk-hatch-track {
+  background-color: #efe7d8;
+  border: 1px solid #2f2822;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.uk-hatch-green {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #68a357,
+    #68a357 3px,
+    #4c823e 3px,
+    #4c823e 5px
+  );
+  border-right: 1px solid #2f2822;
+}
+
+.uk-hatch-blue {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #5f9bc4,
+    #5f9bc4 3px,
+    #3f78a0 3px,
+    #3f78a0 5px
+  );
+  border-right: 1px solid #2f2822;
+}
+
+.uk-hatch-ochre {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #d99a3a,
+    #d99a3a 3px,
+    #b5771f 3px,
+    #b5771f 5px
+  );
+  border-right: 1px solid #2f2822;
+}
+
+.uk-hatch-purple {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #9f84c2,
+    #9f84c2 3px,
+    #7a5ea1 3px,
+    #7a5ea1 5px
+  );
+  border-right: 1px solid #2f2822;
+}
+
+.uk-hatch-coral {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #d4714c,
+    #d4714c 3px,
+    #b0512f 3px,
+    #b0512f 5px
+  );
+  border-right: 1px solid #2f2822;
+}
+
+.uk-hatch-slate {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #9d9489,
+    #9d9489 3px,
+    #7b7267 3px,
+    #7b7267 5px
+  );
+  border-right: 1px solid #2f2822;
+}
+
+/* Vertical bar variant (border on top instead of right) */
+.uk-hatch-v {
+  border-right: 0;
+  border-top: 1px solid #2f2822;
+}
+
+.uk-tray-pointer {
+  width: 14px;
+  height: 14px;
+  background-color: rgba(248, 242, 230, 0.96);
+  border-right: 1.5px solid #2f2822;
+  border-bottom: 1.5px solid #2f2822;
+  transform: rotate(45deg);
+}
+
+.uk-kpi-card {
+  background-color: #fbf7ef;
+  border: 1px solid rgba(47, 40, 34, 0.28);
+  border-radius: 10px;
+}
+
+.uk-icon-btn {
+  background-color: rgba(248, 242, 230, 0.96);
+  border: 1.5px solid #2f2822;
+  color: #2a241f;
+  box-shadow:
+    0 2px 0 rgba(47, 40, 34, 0.22),
+    0 6px 14px rgba(34, 28, 22, 0.12);
+}
+
+.uk-icon-btn:hover {
+  background-color: #efe6d5;
+}
+
 button:focus-visible {
   outline: 2px solid #c95f36;
   outline-offset: 1px;
