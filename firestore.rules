@@ -1,0 +1,164 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'title', 'accentColor', 'bestPopulation', 'bestScore', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'title', 'accentColor', 'bestPopulation', 'bestScore', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 48
+        && data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.bestPopulation is number && data.bestPopulation >= 0 && data.bestPopulation <= 10000000
+        && data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 1000000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStage(stage) {
+      return stage in [
+        'Small Settlement',
+        'Growing Town',
+        'Developed City',
+        'Metropolitan City',
+        'Major Kingdom',
+        'Global Empire'
+      ];
+    }
+
+    function isValidCity(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'name', 'slotIndex', 'stage',
+          'money', 'population', 'happiness', 'score', 'taxRate',
+          'dayCount', 'timeOfDay', 'isPublic', 'loanDebt',
+          'unlockedSectors', 'researchIds', 'achievementIds', 'buildings',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'name', 'slotIndex', 'stage',
+          'money', 'population', 'happiness', 'score', 'taxRate',
+          'dayCount', 'timeOfDay', 'isPublic', 'loanDebt',
+          'unlockedSectors', 'researchIds', 'achievementIds', 'buildings',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 48
+        && data.slotIndex is number && data.slotIndex >= 1 && data.slotIndex <= 5
+        && isValidStage(data.stage)
+        && data.money is number && data.money >= -1000000 && data.money <= 1000000000
+        && data.population is number && data.population >= 0 && data.population <= 10000000
+        && data.happiness is number && data.happiness >= 0 && data.happiness <= 100
+        && data.score is number && data.score >= 0 && data.score <= 1000000000
+        && data.taxRate is number && data.taxRate >= 1 && data.taxRate <= 25
+        && data.dayCount is number && data.dayCount >= 0 && data.dayCount <= 1000000
+        && data.timeOfDay is number && data.timeOfDay >= 0 && data.timeOfDay <= 24
+        && data.isPublic is bool
+        && data.loanDebt is number && data.loanDebt >= 0 && data.loanDebt <= 100000000
+        && data.unlockedSectors is list && data.unlockedSectors.size() <= 25
+        && (data.unlockedSectors.size() == 0 || data.unlockedSectors[0] is string)
+        && data.researchIds is list && data.researchIds.size() <= 20
+        && (data.researchIds.size() == 0 || data.researchIds[0] is string)
+        && data.achievementIds is list && data.achievementIds.size() <= 30
+        && (data.achievementIds.size() == 0 || data.achievementIds[0] is string)
+        && data.buildings is list && data.buildings.size() <= 450
+        && (data.buildings.size() == 0 || data.buildings[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'accentColor', 'bestPopulation', 'bestScore', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /cities/{cityId} {
+      allow get: if isValidId(cityId) && (
+        existing().isPublic == true || (isSignedIn() && existing().ownerId == request.auth.uid)
+      );
+      allow list: if existing().isPublic == true || (isSignedIn() && existing().ownerId == request.auth.uid);
+      allow create: if isVerified() && isValidId(cityId)
+        && isValidCity(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(cityId)
+        && existing().ownerId == request.auth.uid
+        && isValidCity(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerName', 'name', 'slotIndex', 'stage',
+          'money', 'population', 'happiness', 'score', 'taxRate',
+          'dayCount', 'timeOfDay', 'isPublic', 'loanDebt',
+          'unlockedSectors', 'researchIds', 'achievementIds', 'buildings',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(cityId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

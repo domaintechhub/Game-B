@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #dcebf7;
+    color: #2a241f;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-display {
+    font-family: 'Cinzel', Georgia, serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Illustrated cream-parchment cards with crisp dark-ink border — zero backdrop-filter over WebGL */
+.uk-panel {
+  background-color: rgba(248, 242, 230, 0.96);
+  border: 1.5px solid #2f2822;
+  color: #2a241f;
+  box-shadow:
+    0 3px 0 rgba(47, 40, 34, 0.2),
+    0 10px 24px rgba(34, 28, 22, 0.14);
+}
+
+.uk-panel-subtle {
+  background-color: #efe6d5;
+  border: 1.5px solid rgba(47, 40, 34, 0.35);
+  color: #2a241f;
+}
+
+.uk-gold-btn {
+  background-color: #c95f36;
+  border: 1.5px solid #2f2822;
+  color: #fffaf2;
+  box-shadow: 0 2px 0 rgba(47, 40, 34, 0.25);
+}
+
+.uk-gold-btn:hover {
+  background-color: #d86e43;
+}
+
+.uk-ink-input {
+  background-color: #fffaf2;
+  border: 1.5px solid rgba(47, 40, 34, 0.32);
+  color: #2a241f;
+}
+
+.uk-ink-input:focus {
+  outline: none;
+  border-color: #c95f36;
+}
+
+button:focus-visible {
+  outline: 2px solid #c95f36;
+  outline-offset: 1px;
+}
+
+/* Sleek thin scrollbars */
+.uk-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.uk-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.uk-scroll::-webkit-scrollbar-thumb {
+  background: rgba(47, 40, 34, 0.26);
+  border-radius: 3px;
+}
+.uk-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(47, 40, 34, 0.45);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+

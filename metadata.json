@@ -1,0 +1,6 @@
+{
+  "name": "Universal King",
+  "description": "Build your kingdom and rule your world in an interactive 3D city-building and management simulation with real economy, population growth, day-night lighting, cloud saves, and live multiplayer presence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

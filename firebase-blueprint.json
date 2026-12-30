@@ -1,0 +1,219 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Private player account information restricted to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user ID."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Verified player email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Player chosen kingdom title / display name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "Public Profile",
+      "description": "Publicly visible ruler profile used for rankings and multiplayer presence.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user ID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Ruler display name."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Highest achieved kingdom title."
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Ruler crest hex color."
+        },
+        "bestPopulation": {
+          "type": "number",
+          "description": "Highest population across all cities."
+        },
+        "bestScore": {
+          "type": "number",
+          "description": "Highest kingdom score."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "title", "accentColor", "bestPopulation", "bestScore", "updatedAt"]
+    },
+    "SavedCity": {
+      "title": "Saved City",
+      "description": "A player-owned city slot containing economy metrics, progression, unlocked land sectors, and native placed building records.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owning player Firebase UID."
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Ruler display name shown in leaderboards."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "City name."
+        },
+        "slotIndex": {
+          "type": "number",
+          "description": "City slot index (1-5)."
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "Small Settlement",
+            "Growing Town",
+            "Developed City",
+            "Metropolitan City",
+            "Major Kingdom",
+            "Global Empire"
+          ],
+          "description": "Current kingdom development stage."
+        },
+        "money": {
+          "type": "number",
+          "description": "Current city treasury balance."
+        },
+        "population": {
+          "type": "number",
+          "description": "Total city population."
+        },
+        "happiness": {
+          "type": "number",
+          "description": "City happiness score (0-100)."
+        },
+        "score": {
+          "type": "number",
+          "description": "Computed kingdom ranking score."
+        },
+        "taxRate": {
+          "type": "number",
+          "description": "Active tax rate percentage (1-25)."
+        },
+        "dayCount": {
+          "type": "number",
+          "description": "Elapsed in-game days."
+        },
+        "timeOfDay": {
+          "type": "number",
+          "description": "Time of day in hours (0-24)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether other players may visit this city and see it on leaderboards."
+        },
+        "loanDebt": {
+          "type": "number",
+          "description": "Current active loan principal."
+        },
+        "unlockedSectors": {
+          "type": "array",
+          "description": "List of unlocked sector coordinate keys (max 25)."
+        },
+        "researchIds": {
+          "type": "array",
+          "description": "List of completed research IDs (max 20)."
+        },
+        "achievementIds": {
+          "type": "array",
+          "description": "List of unlocked achievement IDs (max 30)."
+        },
+        "buildings": {
+          "type": "array",
+          "description": "Compact placed building maps with type, x, z, rot, level, progress (max 450)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "name",
+        "slotIndex",
+        "stage",
+        "money",
+        "population",
+        "happiness",
+        "score",
+        "taxRate",
+        "dayCount",
+        "timeOfDay",
+        "isPublic",
+        "loanDebt",
+        "unlockedSectors",
+        "researchIds",
+        "achievementIds",
+        "buildings",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private authenticated player account document isolated by owner UID."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public ruler profile for leaderboards and multiplayer city visiting."
+    },
+    "/cities/{cityId}": {
+      "schema": { "$ref": "#/entities/SavedCity" },
+      "description": "Player-saved city slots with public/private visibility controls."
+    }
+  }
+}
