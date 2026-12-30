@@ -33,6 +33,19 @@ import {
   type BuildingMaterialBank,
 } from './buildingModels';
 
+import {
+  createVehicleLibrary,
+  type VehicleKind,
+  type VehicleLibrary,
+  type VehicleRig,
+} from './vehicleModels';
+import {
+  createHumanLibrary,
+  updateHumanAnimation,
+  type HumanLibrary,
+  type HumanRig,
+} from './humanModels';
+
 export interface EngineCallbacks {
   onTileClick: (gx: number, gz: number) => void;
   onTileHover?: (gx: number | null, gz: number | null) => void;
@@ -60,29 +73,54 @@ interface BuildingRecord {
   neighborHash?: string;
 }
 
-type VehicleKind = 'sedan' | 'suv' | 'van' | 'bus';
-
 interface VehicleAgent {
+  rig: VehicleRig;
   mesh: THREE.Group;
   kind: VehicleKind;
   headlightMat: THREE.MeshStandardMaterial;
   taillightMat: THREE.MeshStandardMaterial;
   gx: number;
   gz: number;
-  dir: number; // 0:N, 1:E, 2:S, 3:W
+  inDir: number; // direction entering current tile
+  dir: number; // direction exiting current tile (0:N, 1:E, 2:S, 3:W)
   heading: number;
-  t: number; // progress along current tile 0..1
-  speed: number;
+  t: number; // progress along current tile curve 0..1
+  speed: number; // current speed (world units / sec)
+  maxSpeed: number; // preferred cruise speed (world units / sec)
+  steerAngle: number;
+  pitchAngle: number;
+  rollAngle: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  braking: number; // 0..1 intensity
+  lastTurnDir: number; // -1, 0, +1
 }
 
+type PedState = 'walk' | 'waitCross' | 'cross' | 'enterPause';
+
 interface PedestrianAgent {
+  rig: HumanRig;
   mesh: THREE.Group;
-  cx: number;
-  cz: number;
-  angle: number;
-  radius: number;
+  gx: number;
+  gz: number;
+  dir: number; // 0:N, 1:E, 2:S, 3:W
+  side: -1 | 1; // which sidewalk side relative to dir
+  t: number; // 0..1 along tile sidewalk or crosswalk
   speed: number;
-  bobPhase: number;
+  walkBlend: number; // 0 idle .. 1 walking
+  walkPhase: number;
+  idleTime: number;
+  heading: number;
+  state: PedState;
+  stateTimer: number;
+  crossStartX: number;
+  crossStartZ: number;
+  crossEndX: number;
+  crossEndZ: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
 }
 
 // Reusable math objects outside animation loop (zero GC)
@@ -175,12 +213,16 @@ export class CityEngine {
   private pingRing: THREE.Mesh;
   private pingLife = 0;
 
+  private vehicleLib: VehicleLibrary;
+  private humanLib: HumanLibrary;
   private vehicles: VehicleAgent[] = [];
   private vehiclesRoot = new THREE.Group();
   private pedestrians: PedestrianAgent[] = [];
   private pedsRoot = new THREE.Group();
   private aircraftGroup: THREE.Group | null = null;
   private aircraftAngle = 0;
+  private trafficPhase: 'green' | 'amber' | 'red' = 'green';
+  private baseNightGlow = 0;
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
@@ -251,6 +293,8 @@ export class CityEngine {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextureLibrary(maxAniso);
     this.materials = createBuildingMaterialBank(this.textures, this.isSoftwareGl);
+    this.vehicleLib = createVehicleLibrary(maxAniso);
+    this.humanLib = createHumanLibrary(this.vehicleLib.shadowTexture, maxAniso);
 
     // Camera OrbitControls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -387,9 +431,9 @@ export class CityEngine {
     this.scene.add(this.pingRing);
     this.extraDisposables.push(pGeo, pMat);
 
-    // Multi-type vehicles & articulated pedestrians
-    this.initTrafficAgents(26);
-    this.initPedestrians(28);
+    // Realistic Kenyan vehicles & articulated rigged pedestrians
+    this.initTrafficAgents(32);
+    this.initPedestrians(44);
     this.aircraftGroup = this.createAircraft();
     this.aircraftGroup.visible = false;
     this.scene.add(this.aircraftGroup);
@@ -934,219 +978,78 @@ export class CityEngine {
     return root;
   }
 
-  private buildVehicleMesh(
-    kind: VehicleKind,
-    paintHex: string,
-    wheelGeo: THREE.CylinderGeometry,
-    wheelMat: THREE.MeshStandardMaterial,
-    glassMat: THREE.MeshStandardMaterial,
-    headlightMat: THREE.MeshStandardMaterial,
-    taillightMat: THREE.MeshStandardMaterial,
-  ): THREE.Group {
-    const g = new THREE.Group();
-    const paint = new THREE.MeshStandardMaterial({
-      color: paintHex,
-      roughness: 0.72,
-      metalness: 0.06,
-    });
-    const trim = new THREE.MeshStandardMaterial({ color: '#2b2622', roughness: 0.85, metalness: 0.08 });
-    this.extraDisposables.push(paint, trim);
-
-    const outlineMesh = (m: THREE.Mesh, threshold = 24) => {
-      const eGeo = new THREE.EdgesGeometry(m.geometry, threshold);
-      const line = new THREE.LineSegments(eGeo, this.materials.inkLine);
-      m.add(line);
-      this.extraDisposables.push(eGeo);
-    };
-
-    const addWheel = (x: number, y: number, z: number, scale = 1) => {
-      const w = new THREE.Mesh(wheelGeo, wheelMat);
-      w.rotation.z = Math.PI / 2;
-      w.position.set(x, y, z);
-      w.scale.setScalar(scale);
-      g.add(w);
-    };
-
-    if (kind === 'bus') {
-      const bodyGeo = new THREE.BoxGeometry(0.56, 0.44, 1.62);
-      const body = new THREE.Mesh(bodyGeo, paint);
-      body.position.y = 0.32;
-      body.castShadow = !this.isSoftwareGl;
-      outlineMesh(body);
-      const winGeo = new THREE.BoxGeometry(0.58, 0.16, 1.46);
-      const win = new THREE.Mesh(winGeo, glassMat);
-      win.position.set(0, 0.39, 0.02);
-      outlineMesh(win);
-      const acGeo = new THREE.BoxGeometry(0.32, 0.08, 0.55);
-      const ac = new THREE.Mesh(acGeo, trim);
-      ac.position.set(0, 0.56, -0.15);
-      const hlGeo = new THREE.BoxGeometry(0.42, 0.07, 0.04);
-      const hl = new THREE.Mesh(hlGeo, headlightMat);
-      hl.position.set(0, 0.2, 0.815);
-      const tl = new THREE.Mesh(hlGeo, taillightMat);
-      tl.position.set(0, 0.22, -0.815);
-      g.add(body, win, ac, hl, tl);
-      addWheel(-0.27, 0.1, 0.5, 1.15);
-      addWheel(0.27, 0.1, 0.5, 1.15);
-      addWheel(-0.27, 0.1, -0.5, 1.15);
-      addWheel(0.27, 0.1, -0.5, 1.15);
-      this.extraDisposables.push(bodyGeo, winGeo, acGeo, hlGeo);
-    } else if (kind === 'van') {
-      const cargoGeo = new THREE.BoxGeometry(0.48, 0.38, 1.04);
-      const cargo = new THREE.Mesh(cargoGeo, paint);
-      cargo.position.set(0, 0.28, -0.06);
-      cargo.castShadow = !this.isSoftwareGl;
-      outlineMesh(cargo);
-      const windshieldGeo = new THREE.BoxGeometry(0.44, 0.16, 0.24);
-      const ws = new THREE.Mesh(windshieldGeo, glassMat);
-      ws.position.set(0, 0.34, 0.37);
-      outlineMesh(ws);
-      const hlGeo = new THREE.BoxGeometry(0.36, 0.06, 0.04);
-      const hl = new THREE.Mesh(hlGeo, headlightMat);
-      hl.position.set(0, 0.17, 0.47);
-      const tl = new THREE.Mesh(hlGeo, taillightMat);
-      tl.position.set(0, 0.18, -0.585);
-      g.add(cargo, ws, hl, tl);
-      addWheel(-0.24, 0.085, 0.31);
-      addWheel(0.24, 0.085, 0.31);
-      addWheel(-0.24, 0.085, -0.34);
-      addWheel(0.24, 0.085, -0.34);
-      this.extraDisposables.push(cargoGeo, windshieldGeo, hlGeo);
-    } else if (kind === 'suv') {
-      const chassisGeo = new THREE.BoxGeometry(0.46, 0.22, 0.94);
-      const chassis = new THREE.Mesh(chassisGeo, paint);
-      chassis.position.y = 0.2;
-      chassis.castShadow = !this.isSoftwareGl;
-      outlineMesh(chassis);
-      const cabinGeo = new THREE.BoxGeometry(0.41, 0.19, 0.58);
-      const cabin = new THREE.Mesh(cabinGeo, glassMat);
-      cabin.position.set(0, 0.36, -0.08);
-      outlineMesh(cabin);
-      const roofGeo = new THREE.BoxGeometry(0.39, 0.04, 0.54);
-      const roof = new THREE.Mesh(roofGeo, paint);
-      roof.position.set(0, 0.46, -0.08);
-      outlineMesh(roof);
-      const hlGeo = new THREE.BoxGeometry(0.36, 0.06, 0.04);
-      const hl = new THREE.Mesh(hlGeo, headlightMat);
-      hl.position.set(0, 0.2, 0.475);
-      const tl = new THREE.Mesh(hlGeo, taillightMat);
-      tl.position.set(0, 0.22, -0.475);
-      g.add(chassis, cabin, roof, hl, tl);
-      addWheel(-0.23, 0.09, 0.29, 1.05);
-      addWheel(0.23, 0.09, 0.29, 1.05);
-      addWheel(-0.23, 0.09, -0.29, 1.05);
-      addWheel(0.23, 0.09, -0.29, 1.05);
-      this.extraDisposables.push(chassisGeo, cabinGeo, roofGeo, hlGeo);
-    } else {
-      const bodyGeo = new THREE.BoxGeometry(0.42, 0.17, 0.88);
-      const body = new THREE.Mesh(bodyGeo, paint);
-      body.position.y = 0.16;
-      body.castShadow = !this.isSoftwareGl;
-      outlineMesh(body);
-      const cabinGeo = new THREE.BoxGeometry(0.36, 0.14, 0.44);
-      const cabin = new THREE.Mesh(cabinGeo, glassMat);
-      cabin.position.set(0, 0.29, -0.04);
-      outlineMesh(cabin);
-      const roofGeo = new THREE.BoxGeometry(0.34, 0.035, 0.36);
-      const roof = new THREE.Mesh(roofGeo, paint);
-      roof.position.set(0, 0.365, -0.04);
-      outlineMesh(roof);
-      const hlGeo = new THREE.BoxGeometry(0.32, 0.055, 0.04);
-      const hl = new THREE.Mesh(hlGeo, headlightMat);
-      hl.position.set(0, 0.16, 0.445);
-      const tl = new THREE.Mesh(hlGeo, taillightMat);
-      tl.position.set(0, 0.17, -0.445);
-      g.add(body, cabin, roof, hl, tl);
-      addWheel(-0.21, 0.08, 0.26, 0.92);
-      addWheel(0.21, 0.08, 0.26, 0.92);
-      addWheel(-0.21, 0.08, -0.26, 0.92);
-      addWheel(0.21, 0.08, -0.26, 0.92);
-      this.extraDisposables.push(bodyGeo, cabinGeo, roofGeo, hlGeo);
-    }
-
-    return g;
-  }
-
   private initTrafficAgents(count: number) {
-    const sedanColors = ['#e8e3d9', '#3f6c96', '#b83c32', '#6c7278', '#d4cdc0', '#4f8f7b', '#c9983a'];
-    const busColors = ['#c95f36', '#366b96', '#3f7854'];
-    const vanColors = ['#f0ebe0', '#d6d0c4', '#c5ccd1'];
-
-    const wheelGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.075, 8);
-    const wheelMat = new THREE.MeshStandardMaterial({ color: '#24201c', roughness: 0.94 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: '#6b94b4', roughness: 0.35, metalness: 0.15 });
-    this.extraDisposables.push(wheelGeo, wheelMat, glassMat);
-
-    const kinds: VehicleKind[] = ['sedan', 'suv', 'sedan', 'van', 'sedan', 'suv', 'bus'];
+    // Realistic Kenyan fleet mix: saloons, matatus, SUVs, vans, buses, trucks, boda-bodas, emergency
+    const fleetPattern: VehicleKind[] = [
+      'sedan', 'matatu', 'suv', 'sedan', 'motorcycle', 'van',
+      'sedan', 'bus', 'matatu', 'truck', 'suv', 'sedan',
+      'emergency', 'matatu', 'van', 'sedan', 'suv', 'motorcycle',
+      'sedan', 'truck', 'bus', 'matatu', 'sedan', 'emergency',
+    ];
 
     for (let i = 0; i < count; i++) {
-      const kind = kinds[i % kinds.length];
-      const paintHex =
-        kind === 'bus'
-          ? busColors[i % busColors.length]
-          : kind === 'van'
-          ? vanColors[i % vanColors.length]
-          : sedanColors[i % sedanColors.length];
+      const kind = fleetPattern[i % fleetPattern.length];
+      const rig = this.vehicleLib.build(kind, i, !this.isSoftwareGl);
+      rig.group.visible = false;
+      this.vehiclesRoot.add(rig.group);
 
-      const headlightMat = new THREE.MeshStandardMaterial({
-        color: '#fff8de',
-        emissive: '#ffd985',
-        emissiveIntensity: 0.18,
-      });
-      const taillightMat = new THREE.MeshStandardMaterial({
-        color: '#dc2626',
-        emissive: '#ef4444',
-        emissiveIntensity: 0.7,
-      });
-      this.extraDisposables.push(headlightMat, taillightMat);
-
-      const mesh = this.buildVehicleMesh(kind, paintHex, wheelGeo, wheelMat, glassMat, headlightMat, taillightMat);
-      mesh.visible = false;
-      this.vehiclesRoot.add(mesh);
-
-      const baseSpeed = kind === 'bus' ? 0.38 : kind === 'van' ? 0.48 : 0.56;
+      const speedVar = 0.88 + ((i * 37) % 100) / 380; // ~0.88..1.14 variation
+      const maxSpeed = rig.baseSpeed * 3.1 * speedVar; // world units / sec (tile = 4 units)
       this.vehicles.push({
-        mesh,
+        rig,
+        mesh: rig.group,
         kind,
-        headlightMat,
-        taillightMat,
+        headlightMat: rig.headlightMat,
+        taillightMat: rig.taillightMat,
         gx: 10,
         gz: 12,
+        inDir: 1,
         dir: 1,
         heading: Math.PI / 2,
-        t: Math.random(),
-        speed: baseSpeed + Math.random() * 0.32,
+        t: (i * 0.27) % 1,
+        speed: maxSpeed * 0.65,
+        maxSpeed,
+        steerAngle: 0,
+        pitchAngle: 0,
+        rollAngle: 0,
+        worldX: 0,
+        worldY: 0.116,
+        worldZ: 0,
+        braking: 0,
+        lastTurnDir: 0,
       });
     }
   }
 
   private initPedestrians(count: number) {
-    const torsoGeo = new THREE.CapsuleGeometry(0.052, 0.13, 3, 6);
-    const headGeo = new THREE.SphereGeometry(0.044, 6, 6);
-    const headMat = new THREE.MeshStandardMaterial({ color: '#e2c2a2', roughness: 0.8 });
-    const coatColors = ['#334155', '#1d4ed8', '#991b1b', '#b45309', '#166534', '#cbd5e1', '#475569'];
-    this.extraDisposables.push(torsoGeo, headGeo, headMat);
-
     for (let i = 0; i < count; i++) {
-      const ped = new THREE.Group();
-      const coatMat = new THREE.MeshStandardMaterial({ color: coatColors[i % coatColors.length], roughness: 0.85 });
-      const torso = new THREE.Mesh(torsoGeo, coatMat);
-      torso.position.y = 0.22;
-      const head = new THREE.Mesh(headGeo, headMat);
-      head.position.y = 0.36;
-      ped.add(torso, head);
-      ped.visible = false;
-      this.pedsRoot.add(ped);
-      this.extraDisposables.push(coatMat);
+      const rig = this.humanLib.build(i, !this.isSoftwareGl);
+      rig.root.visible = false;
+      this.pedsRoot.add(rig.root);
 
+      const baseWalk = 0.66 * rig.walkSpeedMult; // world units / sec along sidewalk
       this.pedestrians.push({
-        mesh: ped,
-        cx: 0,
-        cz: 0,
-        angle: Math.random() * Math.PI * 2,
-        radius: 1.48 + Math.random() * 0.25,
-        speed: 0.32 + Math.random() * 0.28,
-        bobPhase: Math.random() * Math.PI * 2,
+        rig,
+        mesh: rig.root,
+        gx: 10,
+        gz: 12,
+        dir: i % 4,
+        side: i % 2 === 0 ? -1 : 1,
+        t: (i * 0.31) % 0.9,
+        speed: baseWalk,
+        walkBlend: 1,
+        walkPhase: i * 1.43,
+        idleTime: i * 0.77,
+        heading: 0,
+        state: 'walk',
+        stateTimer: 0,
+        crossStartX: 0,
+        crossStartZ: 0,
+        crossEndX: 0,
+        crossEndZ: 0,
+        worldX: 0,
+        worldY: 0.102,
+        worldZ: 0,
       });
     }
   }
@@ -1204,28 +1107,57 @@ export class CityEngine {
     }
 
     if (this.roadTiles.length > 0) {
-      const targetVehicles = Math.min(this.vehicles.length, Math.max(5, Math.floor(this.roadTiles.length * 0.82)));
+      const roadDirs = [
+        { dx: 0, dz: -1 },
+        { dx: 1, dz: 0 },
+        { dx: 0, dz: 1 },
+        { dx: -1, dz: 0 },
+      ];
+      const targetVehicles = Math.min(this.vehicles.length, Math.max(6, Math.floor(this.roadTiles.length * 0.92)));
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
-        if (!v.mesh.visible && i < targetVehicles) {
-          const tile = this.roadTiles[i % this.roadTiles.length];
+        const onValidRoad = this.roadLookup.has(`${v.gx},${v.gz}`);
+        if (i < targetVehicles && (!v.mesh.visible || !onValidRoad)) {
+          const tile = this.roadTiles[(i * 3) % this.roadTiles.length];
           v.gx = tile.x;
           v.gz = tile.z;
+          // Pick an outgoing direction that actually leads onto a road neighbor!
+          const validDirs: number[] = [];
+          for (let d = 0; d < 4; d++) {
+            const nd = roadDirs[d];
+            if (this.roadLookup.has(`${tile.x + nd.dx},${tile.z + nd.dz}`)) validDirs.push(d);
+          }
+          const chosenDir = validDirs.length > 0 ? validDirs[i % validDirs.length] : 1;
+          v.dir = chosenDir;
+          v.inDir = chosenDir;
+          v.heading = Math.atan2(roadDirs[chosenDir].dx, roadDirs[chosenDir].dz);
+          v.t = (i * 0.23) % 0.85;
+          v.speed = v.maxSpeed * 0.5;
           v.mesh.visible = true;
         } else if (i >= targetVehicles) {
           v.mesh.visible = false;
         }
       }
-      const targetPeds = Math.min(this.pedestrians.length, Math.max(8, Math.floor(this.roadTiles.length * 1.0)));
+      const targetPeds = Math.min(this.pedestrians.length, Math.max(12, Math.floor(this.roadTiles.length * 1.4)));
       for (let i = 0; i < this.pedestrians.length; i++) {
         const p = this.pedestrians[i];
-        if (i < targetPeds) {
-          const tile = this.roadTiles[(i * 3) % this.roadTiles.length];
-          const w = gridToWorld(tile.x, tile.z);
-          p.cx = w.wx;
-          p.cz = w.wz;
+        const onValidRoad = this.roadLookup.has(`${p.gx},${p.gz}`);
+        if (i < targetPeds && (!p.mesh.visible || !onValidRoad)) {
+          const tile = this.roadTiles[(i * 2 + 1) % this.roadTiles.length];
+          p.gx = tile.x;
+          p.gz = tile.z;
+          const validDirs: number[] = [];
+          for (let d = 0; d < 4; d++) {
+            const nd = roadDirs[d];
+            if (this.roadLookup.has(`${tile.x + nd.dx},${tile.z + nd.dz}`)) validDirs.push(d);
+          }
+          p.dir = validDirs.length > 0 ? validDirs[(i + 1) % validDirs.length] : i % 4;
+          p.side = i % 2 === 0 ? -1 : 1;
+          p.t = (i * 0.19) % 0.85;
+          p.state = 'walk';
+          p.walkBlend = 1;
           p.mesh.visible = true;
-        } else {
+        } else if (i >= targetPeds) {
           p.mesh.visible = false;
         }
       }
@@ -1500,6 +1432,7 @@ export class CityEngine {
     }
 
     const nightGlow = Math.max(0, 1 - daylight * 1.15);
+    this.baseNightGlow = nightGlow;
     const windowIntensity = 0.06 + nightGlow * 1.45 + sunsetFactor * 0.45;
     for (const m of this.materials.emissiveMaterials) {
       m.emissiveIntensity = windowIntensity;
@@ -1507,8 +1440,8 @@ export class CityEngine {
     this.materials.lampGlow.emissiveIntensity = 0.14 + nightGlow * 1.9 + sunsetFactor * 0.6;
 
     for (const v of this.vehicles) {
-      v.headlightMat.emissiveIntensity = 0.18 + nightGlow * 2.25 + sunsetFactor * 0.55;
-      v.taillightMat.emissiveIntensity = 0.55 + nightGlow * 1.3;
+      v.headlightMat.emissiveIntensity = 0.22 + nightGlow * 2.4 + sunsetFactor * 0.6;
+      v.taillightMat.emissiveIntensity = 0.35 + nightGlow * 1.2 + v.braking * 1.45;
     }
 
     (this.starPoints.material as THREE.PointsMaterial).opacity = Math.max(0, nightGlow - 0.14) * 0.95;
@@ -1660,6 +1593,28 @@ export class CityEngine {
 
   private cleanupListeners: () => void = () => {};
 
+  private roadNeighborCount(gx: number, gz: number): number {
+    return (
+      (this.roadLookup.has(`${gx},${gz - 1}`) ? 1 : 0) +
+      (this.roadLookup.has(`${gx},${gz + 1}`) ? 1 : 0) +
+      (this.roadLookup.has(`${gx + 1},${gz}`) ? 1 : 0) +
+      (this.roadLookup.has(`${gx - 1},${gz}`) ? 1 : 0)
+    );
+  }
+
+  private getRoadSurfaceY(gx: number, gz: number): number {
+    const b = this.gridOccupancy.get(`${gx},${gz}`);
+    if (b?.type === 'bridge') return 0.392;
+    const nc = this.roadNeighborCount(gx, gz);
+    // Intersection asphalt slab sits slightly higher than straight tile planes
+    const n = this.roadLookup.has(`${gx},${gz - 1}`);
+    const s = this.roadLookup.has(`${gx},${gz + 1}`);
+    const e = this.roadLookup.has(`${gx + 1},${gz}`);
+    const w = this.roadLookup.has(`${gx - 1},${gz}`);
+    const isStraight = nc === 0 || ((n || s) && !e && !w) || ((e || w) && !n && !s);
+    return isStraight ? 0.116 : 0.126;
+  }
+
   private updateTraffic(dt: number) {
     if (this.roadTiles.length === 0) return;
     const dirs = [
@@ -1668,28 +1623,108 @@ export class CityEngine {
       { dx: 0, dz: 1 }, // 2: S
       { dx: -1, dz: 0 }, // 3: W
     ];
+    const hs = TILE_SIZE * 0.5;
+    const camPos = this.camera.position;
 
-    for (const v of this.vehicles) {
+    for (let vi = 0; vi < this.vehicles.length; vi++) {
+      const v = this.vehicles[vi];
       if (!v.mesh.visible) continue;
-      v.t += dt * v.speed;
+
+      const curTile = this.gridOccupancy.get(`${v.gx},${v.gz}`);
+      const isAvenue = curTile?.type === 'avenue';
+      const laneOff = isAvenue ? 0.68 : 0.54; // Kenya left-hand drive lane center
+      const d = dirs[v.dir];
+
+      // Determine desired cruise speed (slow down smoothly around corners!)
+      const isTurning = v.inDir !== v.dir;
+      let targetSpeed = isTurning ? v.maxSpeed * 0.62 : v.maxSpeed;
+
+      // Traffic signal stop check before entering a busy intersection (N/S vs E/W phases!)
+      if (!v.rig.isEmergency) {
+        const nextX = v.gx + d.dx;
+        const nextZ = v.gz + d.dz;
+        const nextIsIntersection = this.roadNeighborCount(nextX, nextZ) >= 3;
+        if (nextIsIntersection && v.t > 0.45 && v.t < 0.98) {
+          const movingNS = v.dir === 0 || v.dir === 2;
+          // N/S green when cycle is 'green', E/W green when cycle is 'red'; slow on amber
+          const mustStop = movingNS
+            ? this.trafficPhase === 'red' || (this.trafficPhase === 'amber' && v.t < 0.78)
+            : this.trafficPhase === 'green' || (this.trafficPhase === 'amber' && v.t < 0.78);
+          if (mustStop) {
+            targetSpeed = 0;
+          }
+        }
+      }
+
+      // Vehicle-to-vehicle safe following distance along forward direction!
+      const fx = Math.sin(v.heading);
+      const fz = Math.cos(v.heading);
+      for (let oi = 0; oi < this.vehicles.length; oi++) {
+        if (oi === vi) continue;
+        const o = this.vehicles[oi];
+        if (!o.mesh.visible) continue;
+        const rx = o.worldX - v.worldX;
+        const rz = o.worldZ - v.worldZ;
+        const distSq = rx * rx + rz * rz;
+        if (distSq > 14.5) continue; // fast reject (> 3.8 units)
+        const ahead = rx * fx + rz * fz;
+        const lateral = Math.abs(rx * fz - rz * fx);
+        const minGap = v.rig.halfLength + o.rig.halfLength + 0.55;
+        if (ahead > 0 && ahead < minGap + 1.15 && lateral < 0.56) {
+          if (ahead < minGap) {
+            targetSpeed = 0;
+          } else {
+            const factor = (ahead - minGap) / 1.15;
+            targetSpeed = Math.min(targetSpeed, Math.min(v.maxSpeed * factor, o.speed + 0.35));
+          }
+        }
+      }
+
+      // Smooth acceleration & braking physics
+      const prevSpeed = v.speed;
+      const accelRate = targetSpeed > v.speed ? 2.4 : 4.8;
+      v.speed += (targetSpeed - v.speed) * Math.min(1, dt * accelRate);
+      if (v.speed < 0.03 && targetSpeed === 0) v.speed = 0;
+
+      const decel = Math.max(0, prevSpeed - v.speed) / Math.max(0.008, dt);
+      const wantBrake = v.speed < 0.08 || decel > 0.75 ? 1 : 0;
+      v.braking = THREE.MathUtils.damp(v.braking, wantBrake, 10, dt);
+
+      // Advance along quadratic Bezier tile curve
+      const approxCurveLen = isTurning ? TILE_SIZE * 0.9 : TILE_SIZE;
+      const stepDist = v.speed * dt;
+      v.t += stepDist / approxCurveLen;
+
       if (v.t >= 1) {
         v.t -= 1;
-        const d = dirs[v.dir];
-        v.gx += d.dx;
-        v.gz += d.dz;
+        const prevDir = v.dir;
+        v.gx += dirs[prevDir].dx;
+        v.gz += dirs[prevDir].dz;
 
+        if (!this.roadLookup.has(`${v.gx},${v.gz}`)) {
+          const tile = this.roadTiles[Math.floor(Math.random() * this.roadTiles.length)];
+          v.gx = tile.x;
+          v.gz = tile.z;
+        }
+
+        v.inDir = prevDir;
         const options: number[] = [];
         for (let i = 0; i < 4; i++) {
-          if (i === (v.dir + 2) % 4) continue;
+          if (i === (prevDir + 2) % 4) continue;
           const nd = dirs[i];
           if (this.roadLookup.has(`${v.gx + nd.dx},${v.gz + nd.dz}`)) {
             options.push(i);
           }
         }
         if (options.length > 0) {
-          v.dir = options[Math.floor(Math.random() * options.length)];
+          // Slight preference for continuing straight for calmer, realistic traffic flow
+          if (options.includes(prevDir) && Math.random() < 0.58) {
+            v.dir = prevDir;
+          } else {
+            v.dir = options[Math.floor(Math.random() * options.length)];
+          }
         } else {
-          const back = (v.dir + 2) % 4;
+          const back = (prevDir + 2) % 4;
           const bd = dirs[back];
           if (this.roadLookup.has(`${v.gx + bd.dx},${v.gz + bd.dz}`)) {
             v.dir = back;
@@ -1697,52 +1732,279 @@ export class CityEngine {
             const tile = this.roadTiles[Math.floor(Math.random() * this.roadTiles.length)];
             v.gx = tile.x;
             v.gz = tile.z;
+            v.inDir = prevDir;
+            v.dir = prevDir;
           }
         }
       }
 
-      const d = dirs[v.dir];
-      const a = gridToWorld(v.gx, v.gz);
-      const b = gridToWorld(v.gx + d.dx, v.gz + d.dz);
-      const x = a.wx + (b.wx - a.wx) * v.t;
-      const z = a.wz + (b.wz - a.wz) * v.t;
-      const laneOff = 0.54;
-      const ox = -d.dz * laneOff;
-      const oz = d.dx * laneOff;
+      // Compute exact smooth curved lane path (left-hand drive!)
+      const c = gridToWorld(v.gx, v.gz);
+      const curIn = dirs[v.inDir];
+      const curOut = dirs[v.dir];
+      const p0x = c.wx - curIn.dx * hs + curIn.dz * laneOff;
+      const p0z = c.wz - curIn.dz * hs - curIn.dx * laneOff;
+      const p2x = c.wx + curOut.dx * hs + curOut.dz * laneOff;
+      const p2z = c.wz + curOut.dz * hs - curOut.dx * laneOff;
 
-      const isBridge = this.gridOccupancy.get(`${v.gx},${v.gz}`)?.type === 'bridge';
-      v.mesh.position.set(x + ox, isBridge ? 0.41 : 0.115, z + oz);
+      let p1x: number;
+      let p1z: number;
+      if (v.inDir === v.dir) {
+        p1x = (p0x + p2x) * 0.5;
+        p1z = (p0z + p2z) * 0.5;
+      } else if ((v.inDir + 2) % 4 === v.dir) {
+        // Gentle cul-de-sac U-turn loop
+        p1x = c.wx + curIn.dx * 0.85;
+        p1z = c.wz + curIn.dz * 0.85;
+      } else {
+        // Exact perpendicular lane intersection point!
+        p1x = curIn.dx !== 0 ? p2x : p0x;
+        p1z = curIn.dz !== 0 ? p2z : p0z;
+      }
 
-      const targetHeading = Math.atan2(d.dx, d.dz);
-      v.heading += shortestAngleDiff(v.heading, targetHeading) * Math.min(1, dt * 10);
+      const u = THREE.MathUtils.clamp(v.t, 0, 1);
+      const invU = 1 - u;
+      const bx = invU * invU * p0x + 2 * invU * u * p1x + u * u * p2x;
+      const bz = invU * invU * p0z + 2 * invU * u * p1z + u * u * p2z;
+      const tx = 2 * invU * (p1x - p0x) + 2 * u * (p2x - p1x);
+      const tz = 2 * invU * (p1z - p0z) + 2 * u * (p2z - p1z);
+
+      const targetY = this.getRoadSurfaceY(v.gx, v.gz);
+      v.worldX = bx;
+      v.worldZ = bz;
+      v.worldY = THREE.MathUtils.damp(v.worldY, targetY, 12, dt);
+      v.mesh.position.set(v.worldX, v.worldY, v.worldZ);
+
+      // Smooth steering alignment to Bezier tangent
+      let targetHeading = v.heading;
+      if (tx * tx + tz * tz > 0.0001) {
+        targetHeading = Math.atan2(tx, tz);
+      }
+      const angleDiff = shortestAngleDiff(v.heading, targetHeading);
+      v.heading += angleDiff * Math.min(1, dt * 11);
       v.mesh.rotation.y = v.heading;
+
+      // Exact wheel rolling + steerable front wheels!
+      const wheelDelta = stepDist / v.rig.wheelRadius;
+      for (let wi = 0; wi < v.rig.allWheels.length; wi++) {
+        v.rig.allWheels[wi].rotation.x += wheelDelta;
+      }
+      const desiredSteer = THREE.MathUtils.clamp(angleDiff * 1.4, -0.44, 0.44);
+      v.steerAngle = THREE.MathUtils.damp(v.steerAngle, desiredSteer, 12, dt);
+      for (let si = 0; si < v.rig.frontSteerPivots.length; si++) {
+        v.rig.frontSteerPivots[si].rotation.y = v.steerAngle;
+      }
+
+      // Subtle suspension pitch on braking/accel and body roll in turns
+      const targetPitch = v.braking * 0.022 - (targetSpeed > v.speed + 0.25 ? 0.014 : 0);
+      const targetRoll = THREE.MathUtils.clamp(-angleDiff * v.speed * 0.022, -0.055, 0.055);
+      v.pitchAngle = THREE.MathUtils.damp(v.pitchAngle, targetPitch, 8, dt);
+      v.rollAngle = THREE.MathUtils.damp(v.rollAngle, targetRoll, 8, dt);
+      v.rig.bodyPivot.rotation.x = v.pitchAngle;
+      v.rig.bodyPivot.rotation.z = v.rollAngle;
+
+      // Dynamic brake lights
+      v.taillightMat.emissiveIntensity = 0.35 + this.baseNightGlow * 1.2 + v.braking * 1.65;
+
+      // Flashing alternating red/blue lightbars on Kenyan ambulance & police cruiser
+      if (v.rig.isEmergency && v.rig.emergencyRedMat && v.rig.emergencyBlueMat) {
+        const pulse = Math.sin(this.elapsed * 14 + v.rig.flashOffset);
+        v.rig.emergencyRedMat.emissiveIntensity = pulse > 0 ? 2.6 : 0.14;
+        v.rig.emergencyBlueMat.emissiveIntensity = pulse <= 0 ? 2.6 : 0.14;
+      }
+
+      // Subtle LOD: hide tiny mirrors/roof racks when camera is very far away
+      const camDistSq =
+        (camPos.x - v.worldX) * (camPos.x - v.worldX) +
+        (camPos.y - v.worldY) * (camPos.y - v.worldY) +
+        (camPos.z - v.worldZ) * (camPos.z - v.worldZ);
+      const showDetails = camDistSq < 3600; // ~60 world units
+      for (let di = 0; di < v.rig.detailNodes.length; di++) {
+        v.rig.detailNodes[di].visible = showDetails;
+      }
     }
   }
 
   private updatePedestrians(dt: number) {
-    for (const p of this.pedestrians) {
+    if (this.roadTiles.length === 0) return;
+    const dirs = [
+      { dx: 0, dz: -1 }, // 0: N
+      { dx: 1, dz: 0 }, // 1: E
+      { dx: 0, dz: 1 }, // 2: S
+      { dx: -1, dz: 0 }, // 3: W
+    ];
+    const hs = TILE_SIZE * 0.5;
+    const camPos = this.camera.position;
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
       if (!p.mesh.visible) continue;
-      p.angle += dt * p.speed;
-      const nx = p.cx + Math.cos(p.angle) * p.radius;
-      const nz = p.cz + Math.sin(p.angle) * p.radius;
-      p.mesh.position.x = nx;
-      p.mesh.position.z = nz;
-      p.mesh.position.y = Math.abs(Math.sin(this.elapsed * 6.5 + p.bobPhase)) * 0.025;
-      p.mesh.rotation.y = -p.angle;
+
+      p.idleTime += dt;
+      const curTile = this.gridOccupancy.get(`${p.gx},${p.gz}`);
+      const isAvenue = curTile?.type === 'avenue';
+      const isBridge = curTile?.type === 'bridge';
+      const swOff = isBridge ? 1.56 : isAvenue ? 1.78 : 1.62;
+      const sidewalkY = isBridge ? 0.392 : 0.102;
+      const d = dirs[p.dir];
+      const c = gridToWorld(p.gx, p.gz);
+
+      if (p.state === 'waitCross') {
+        // Stand naturally at zebra crosswalk edge & glance left/right until safe
+        p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 0, 8, dt);
+        p.stateTimer -= dt;
+        const targetCrossHeading = Math.atan2(p.crossEndX - p.crossStartX, p.crossEndZ - p.crossStartZ);
+        p.heading += shortestAngleDiff(p.heading, targetCrossHeading) * Math.min(1, dt * 8);
+        p.worldY = THREE.MathUtils.damp(p.worldY, sidewalkY, 10, dt);
+
+        const movingNS = p.dir === 0 || p.dir === 2;
+        const pedSignalOpen = movingNS ? this.trafficPhase === 'red' : this.trafficPhase === 'green';
+        if (pedSignalOpen || p.stateTimer <= 0) {
+          p.state = 'cross';
+          p.t = 0;
+        }
+      } else if (p.state === 'cross') {
+        // Brisk natural crossing over zebra crosswalk onto opposite sidewalk
+        p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 1, 9, dt);
+        const crossSpeed = p.speed * 1.18;
+        const crossDist = Math.max(0.5, Math.hypot(p.crossEndX - p.crossStartX, p.crossEndZ - p.crossStartZ));
+        p.t += (crossSpeed * dt) / crossDist;
+        p.walkPhase += dt * crossSpeed * 11.2;
+
+        const u = Math.min(1, p.t);
+        p.worldX = p.crossStartX + (p.crossEndX - p.crossStartX) * u;
+        p.worldZ = p.crossStartZ + (p.crossEndZ - p.crossStartZ) * u;
+        const roadY = u > 0.12 && u < 0.88 ? 0.128 : sidewalkY;
+        p.worldY = THREE.MathUtils.damp(p.worldY, roadY, 14, dt);
+        const ch = Math.atan2(p.crossEndX - p.crossStartX, p.crossEndZ - p.crossStartZ);
+        p.heading += shortestAngleDiff(p.heading, ch) * Math.min(1, dt * 10);
+
+        if (p.t >= 1) {
+          p.side = p.side === 1 ? -1 : 1;
+          p.t = 0.92;
+          p.state = 'walk';
+        }
+      } else if (p.state === 'enterPause') {
+        // Brief pause facing adjacent building doorway as if entering/leaving a shop
+        p.stateTimer -= dt;
+        const enterPhase = p.stateTimer > 2.2 ? (p.stateTimer - 2.2) / 0.8 : p.stateTimer < 0.8 ? 1 - p.stateTimer / 0.8 : 0;
+        p.walkBlend = THREE.MathUtils.damp(p.walkBlend, enterPhase > 0.1 ? 0.3 : 0, 8, dt);
+        p.mesh.visible = true;
+        const baseScale = p.stateTimer > 0.9 && p.stateTimer < 2.1 ? 0.01 : 1;
+        // Hide softly inside shop doorway during peak pause
+        p.rig.shadowMesh.visible = baseScale > 0.5;
+        p.rig.hips.visible = baseScale > 0.5;
+
+        if (p.stateTimer <= 0) {
+          p.rig.shadowMesh.visible = true;
+          p.rig.hips.visible = true;
+          p.state = 'walk';
+        }
+      } else {
+        // Natural stroll along concrete sidewalk edge
+        p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 1, 8, dt);
+        p.t += (p.speed * dt) / TILE_SIZE;
+        p.walkPhase += dt * p.speed * 10.6;
+
+        // Occasional natural shop/entrance stop on mid-block non-bridge tiles
+        if (!isBridge && p.t > 0.45 && p.t < 0.50 && Math.random() < dt * 0.65) {
+          const outGx = p.gx + -d.dz * p.side;
+          const outGz = p.gz + d.dx * p.side;
+          const adjBld = this.gridOccupancy.get(`${outGx},${outGz}`);
+          if (adjBld && !BUILDING_CATALOG[adjBld.type]?.isRoad) {
+            p.state = 'enterPause';
+            p.stateTimer = 3.0;
+            p.heading = Math.atan2(-d.dz * p.side, d.dx * p.side);
+          }
+        }
+
+        if (p.t >= 1) {
+          p.t -= 1;
+          const nextX = p.gx + d.dx;
+          const nextZ = p.gz + d.dz;
+          const canContinue = this.roadLookup.has(`${nextX},${nextZ}`);
+          const nc = this.roadNeighborCount(p.gx, p.gz);
+
+          if (nc >= 3 && !isBridge && Math.random() < 0.34) {
+            // Queue cleanly at corner crosswalk to cross over to opposite pavement
+            const sx = c.wx + d.dx * (hs - 0.35) + -d.dz * p.side * swOff;
+            const sz = c.wz + d.dz * (hs - 0.35) + d.dx * p.side * swOff;
+            const ex = c.wx + d.dx * (hs - 0.35) - -d.dz * p.side * swOff;
+            const ez = c.wz + d.dz * (hs - 0.35) - d.dx * p.side * swOff;
+            p.crossStartX = sx;
+            p.crossStartZ = sz;
+            p.crossEndX = ex;
+            p.crossEndZ = ez;
+            p.state = 'waitCross';
+            p.stateTimer = 3.8 + Math.random() * 1.5;
+            p.t = 0;
+          } else if (canContinue) {
+            p.gx = nextX;
+            p.gz = nextZ;
+          } else {
+            // Try perpendicular turn onto connecting sidewalk, else reverse politely
+            const options: number[] = [];
+            for (let k = 0; k < 4; k++) {
+              if (k === p.dir) continue;
+              const nd = dirs[k];
+              if (this.roadLookup.has(`${p.gx + nd.dx},${p.gz + nd.dz}`)) options.push(k);
+            }
+            if (options.length > 0) {
+              p.dir = options[Math.floor(Math.random() * options.length)];
+            } else {
+              p.dir = (p.dir + 2) % 4;
+              p.side = p.side === 1 ? -1 : 1;
+            }
+          }
+        }
+
+        const nc2 = gridToWorld(p.gx, p.gz);
+        const nd2 = dirs[p.dir];
+        const sideX = -nd2.dz * p.side * swOff;
+        const sideZ = nd2.dx * p.side * swOff;
+        const along = -hs + p.t * TILE_SIZE;
+        p.worldX = nc2.wx + nd2.dx * along + sideX;
+        p.worldZ = nc2.wz + nd2.dz * along + sideZ;
+        p.worldY = THREE.MathUtils.damp(p.worldY, sidewalkY, 12, dt);
+
+        const targetH = Math.atan2(nd2.dx, nd2.dz);
+        p.heading += shortestAngleDiff(p.heading, targetH) * Math.min(1, dt * 9);
+      }
+
+      p.mesh.position.set(p.worldX, p.worldY, p.worldZ);
+      p.mesh.rotation.y = p.heading;
+
+      // Distance-based LOD for fine facial features & accessories
+      const camDistSq =
+        (camPos.x - p.worldX) * (camPos.x - p.worldX) +
+        (camPos.y - p.worldY) * (camPos.y - p.worldY) +
+        (camPos.z - p.worldZ) * (camPos.z - p.worldZ);
+      const showFaceDetails = camDistSq < 1800;
+      for (let di = 0; di < p.rig.detailNodes.length; di++) {
+        p.rig.detailNodes[di].visible = showFaceDetails;
+      }
+
+      // Blended skeletal human walk/idle animation
+      if (camDistSq < 6800) {
+        updateHumanAnimation(p.rig, p.walkBlend, p.walkPhase, p.idleTime);
+      }
     }
   }
 
   private updateTrafficLights() {
-    const cycle = this.elapsed % 10;
-    if (cycle < 4.5) {
+    const cycle = this.elapsed % 12;
+    if (cycle < 5.0) {
+      this.trafficPhase = 'green';
       this.materials.trafficGreen.emissiveIntensity = 1.35;
       this.materials.trafficAmber.emissiveIntensity = 0.12;
       this.materials.trafficRed.emissiveIntensity = 0.15;
-    } else if (cycle < 5.6) {
+    } else if (cycle < 6.4) {
+      this.trafficPhase = 'amber';
       this.materials.trafficGreen.emissiveIntensity = 0.12;
       this.materials.trafficAmber.emissiveIntensity = 1.35;
       this.materials.trafficRed.emissiveIntensity = 0.15;
     } else {
+      this.trafficPhase = 'red';
       this.materials.trafficGreen.emissiveIntensity = 0.12;
       this.materials.trafficAmber.emissiveIntensity = 0.12;
       this.materials.trafficRed.emissiveIntensity = 1.35;
@@ -1885,6 +2147,8 @@ export class CityEngine {
     this.controls.dispose();
     this.textures.dispose();
     this.materials.dispose();
+    this.vehicleLib.dispose();
+    this.humanLib.dispose();
     for (const d of this.extraDisposables) {
       d.dispose();
     }
