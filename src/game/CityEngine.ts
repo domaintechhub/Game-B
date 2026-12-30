@@ -1795,9 +1795,10 @@ export class CityEngine {
         v.rig.frontSteerPivots[si].rotation.y = v.steerAngle;
       }
 
-      // Subtle suspension pitch on braking/accel and body roll in turns
+      // Subtle suspension pitch on braking/accel and natural body roll (motorcycles lean INTO turns!)
       const targetPitch = v.braking * 0.022 - (targetSpeed > v.speed + 0.25 ? 0.014 : 0);
-      const targetRoll = THREE.MathUtils.clamp(-angleDiff * v.speed * 0.022, -0.055, 0.055);
+      const rollSign = v.kind === 'motorcycle' ? 1.85 : -1.0;
+      const targetRoll = THREE.MathUtils.clamp(rollSign * angleDiff * v.speed * 0.024, -0.14, 0.14);
       v.pitchAngle = THREE.MathUtils.damp(v.pitchAngle, targetPitch, 8, dt);
       v.rollAngle = THREE.MathUtils.damp(v.rollAngle, targetRoll, 8, dt);
       v.rig.bodyPivot.rotation.x = v.pitchAngle;
@@ -1868,8 +1869,10 @@ export class CityEngine {
         p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 1, 9, dt);
         const crossSpeed = p.speed * 1.18;
         const crossDist = Math.max(0.5, Math.hypot(p.crossEndX - p.crossStartX, p.crossEndZ - p.crossStartZ));
-        p.t += (crossSpeed * dt) / crossDist;
-        p.walkPhase += dt * crossSpeed * 11.2;
+        const crossStep = crossSpeed * dt;
+        const singleStrideLen = Math.max(0.14, 2 * p.rig.hipBaseY * p.rig.heightScale * Math.sin(p.rig.strideAmp));
+        p.t += crossStep / crossDist;
+        p.walkPhase += (crossStep / singleStrideLen) * Math.PI;
 
         const u = Math.min(1, p.t);
         p.worldX = p.crossStartX + (p.crossEndX - p.crossStartX) * u;
@@ -1903,8 +1906,10 @@ export class CityEngine {
       } else {
         // Natural stroll along concrete sidewalk edge
         p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 1, 8, dt);
-        p.t += (p.speed * dt) / TILE_SIZE;
-        p.walkPhase += dt * p.speed * 10.6;
+        const walkStep = p.speed * dt;
+        const singleStrideLen = Math.max(0.14, 2 * p.rig.hipBaseY * p.rig.heightScale * Math.sin(p.rig.strideAmp));
+        p.t += walkStep / TILE_SIZE;
+        p.walkPhase += (walkStep / singleStrideLen) * Math.PI;
 
         // Occasional natural shop/entrance stop on mid-block non-bridge tiles
         if (!isBridge && p.t > 0.45 && p.t < 0.50 && Math.random() < dt * 0.65) {
