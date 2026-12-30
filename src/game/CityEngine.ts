@@ -118,6 +118,9 @@ interface PedestrianAgent {
   crossStartZ: number;
   crossEndX: number;
   crossEndZ: number;
+  crossAxis: 'ns' | 'ew'; // which vehicle roadway is being crossed ('ns' road -> safe on ew_green; 'ew' road -> safe on ns_green)
+  crossEndSide: -1 | 1;
+  crossEndT: number;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -221,7 +224,8 @@ export class CityEngine {
   private pedsRoot = new THREE.Group();
   private aircraftGroup: THREE.Group | null = null;
   private aircraftAngle = 0;
-  private trafficPhase: 'green' | 'amber' | 'red' = 'green';
+  private trafficPhase: 'ns_green' | 'ns_amber' | 'all_red_1' | 'ew_green' | 'ew_amber' | 'all_red_2' = 'ns_green';
+  private trafficPhaseRemaining = 5.2;
   private baseNightGlow = 0;
 
   private raycaster = new THREE.Raycaster();
@@ -1047,6 +1051,9 @@ export class CityEngine {
         crossStartZ: 0,
         crossEndX: 0,
         crossEndZ: 0,
+        crossAxis: 'ns',
+        crossEndSide: 1,
+        crossEndT: 0.9,
         worldX: 0,
         worldY: 0.102,
         worldZ: 0,
@@ -1118,7 +1125,27 @@ export class CityEngine {
         const v = this.vehicles[i];
         const onValidRoad = this.roadLookup.has(`${v.gx},${v.gz}`);
         if (i < targetVehicles && (!v.mesh.visible || !onValidRoad)) {
-          const tile = this.roadTiles[(i * 3) % this.roadTiles.length];
+          // Pick a road tile not already crowded with another visible vehicle
+          let tile = this.roadTiles[(i * 3) % this.roadTiles.length];
+          let chosenT = (i * 0.23) % 0.72;
+          for (let attempt = 0; attempt < this.roadTiles.length; attempt++) {
+            const candidate = this.roadTiles[(i * 3 + attempt) % this.roadTiles.length];
+            const occupied = this.vehicles.some(
+              (other, oi) =>
+                oi !== i &&
+                other.mesh.visible &&
+                other.gx === candidate.x &&
+                other.gz === candidate.z &&
+                Math.abs(other.t - chosenT) < 0.55,
+            );
+            if (!occupied && this.roadNeighborCount(candidate.x, candidate.z) < 3) {
+              tile = candidate;
+              break;
+            }
+            if (!occupied) {
+              tile = candidate;
+            }
+          }
           v.gx = tile.x;
           v.gz = tile.z;
           // Pick an outgoing direction that actually leads onto a road neighbor!
@@ -1131,8 +1158,8 @@ export class CityEngine {
           v.dir = chosenDir;
           v.inDir = chosenDir;
           v.heading = Math.atan2(roadDirs[chosenDir].dx, roadDirs[chosenDir].dz);
-          v.t = (i * 0.23) % 0.85;
-          v.speed = v.maxSpeed * 0.5;
+          v.t = chosenT;
+          v.speed = v.maxSpeed * 0.45;
           v.mesh.visible = true;
         } else if (i >= targetVehicles) {
           v.mesh.visible = false;
@@ -1634,31 +1661,65 @@ export class CityEngine {
       const isAvenue = curTile?.type === 'avenue';
       const laneOff = isAvenue ? 0.68 : 0.54; // Kenya left-hand drive lane center
       const d = dirs[v.dir];
+      const nextX = v.gx + d.dx;
+      const nextZ = v.gz + d.dz;
+      const curIsIntersection = this.roadNeighborCount(v.gx, v.gz) >= 3;
+      const nextIsIntersection = this.roadNeighborCount(nextX, nextZ) >= 3;
+
+      // Exact stop-line progress on approach tile so front bumper stays strictly behind zebra crosswalk
+      const stopT = THREE.MathUtils.clamp(1 - (v.rig.halfLength + 0.34) / TILE_SIZE, 0.44, 0.80);
 
       // Determine desired cruise speed (slow down smoothly around corners!)
       const isTurning = v.inDir !== v.dir;
-      let targetSpeed = isTurning ? v.maxSpeed * 0.62 : v.maxSpeed;
+      let targetSpeed = isTurning ? v.maxSpeed * 0.60 : v.maxSpeed;
+      let holdAtStopLine = false;
 
-      // Traffic signal stop check before entering a busy intersection (N/S vs E/W phases!)
-      if (!v.rig.isEmergency) {
-        const nextX = v.gx + d.dx;
-        const nextZ = v.gz + d.dz;
-        const nextIsIntersection = this.roadNeighborCount(nextX, nextZ) >= 3;
-        if (nextIsIntersection && v.t > 0.45 && v.t < 0.98) {
-          const movingNS = v.dir === 0 || v.dir === 2;
-          // N/S green when cycle is 'green', E/W green when cycle is 'red'; slow on amber
-          const mustStop = movingNS
-            ? this.trafficPhase === 'red' || (this.trafficPhase === 'amber' && v.t < 0.78)
-            : this.trafficPhase === 'green' || (this.trafficPhase === 'amber' && v.t < 0.78);
-          if (mustStop) {
-            targetSpeed = 0;
+      // 1. Strict traffic signal obedience for EVERY moving vehicle (including emergency units)
+      if (nextIsIntersection && v.t >= 0.30 && v.t <= stopT + 0.06) {
+        const movingNS = v.dir === 0 || v.dir === 2;
+        const axisGreen = movingNS ? this.trafficPhase === 'ns_green' : this.trafficPhase === 'ew_green';
+        const axisAmber = movingNS ? this.trafficPhase === 'ns_amber' : this.trafficPhase === 'ew_amber';
+
+        if (!axisGreen) {
+          // Stop cleanly behind the stop line on red, all-red clearance, and amber before commitment point
+          if (!axisAmber || v.t < stopT - 0.06 || v.speed < 1.2) {
+            const distToStop = Math.max(0, (stopT - v.t) * TILE_SIZE);
+            if (distToStop < 0.25) {
+              targetSpeed = 0;
+              holdAtStopLine = true;
+            } else {
+              targetSpeed = Math.min(targetSpeed, v.maxSpeed * Math.min(1, distToStop / 2.2));
+            }
           }
         }
       }
 
-      // Vehicle-to-vehicle safe following distance along forward direction!
+      // 2. Yield to ALL pedestrians currently crossing the roadway ahead
       const fx = Math.sin(v.heading);
       const fz = Math.cos(v.heading);
+      const yieldLateral = v.rig.halfWidth + 0.88;
+      for (let pi = 0; pi < this.pedestrians.length; pi++) {
+        const p = this.pedestrians[pi];
+        if (!p.mesh.visible || p.state !== 'cross') continue;
+        const px = p.worldX - v.worldX;
+        const pz = p.worldZ - v.worldZ;
+        const pDistSq = px * px + pz * pz;
+        if (pDistSq > 20.0) continue;
+        const pAhead = px * fx + pz * fz;
+        const pLat = Math.abs(px * fz - pz * fx);
+        const safePedGap = v.rig.halfLength + 1.05;
+        if (pAhead > -0.15 && pAhead < safePedGap + 1.8 && pLat < yieldLateral) {
+          if (pAhead <= safePedGap) {
+            targetSpeed = 0;
+            if (nextIsIntersection && v.t <= stopT + 0.06) holdAtStopLine = true;
+          } else {
+            const factor = (pAhead - safePedGap) / 1.8;
+            targetSpeed = Math.min(targetSpeed, v.maxSpeed * factor * 0.65);
+          }
+        }
+      }
+
+      // 3. Vehicle-to-vehicle safe following distance, box-blocking prevention & cross-traffic yield
       for (let oi = 0; oi < this.vehicles.length; oi++) {
         if (oi === vi) continue;
         const o = this.vehicles[oi];
@@ -1666,34 +1727,52 @@ export class CityEngine {
         const rx = o.worldX - v.worldX;
         const rz = o.worldZ - v.worldZ;
         const distSq = rx * rx + rz * rz;
-        if (distSq > 14.5) continue; // fast reject (> 3.8 units)
+        if (distSq > 18.0) continue;
         const ahead = rx * fx + rz * fz;
         const lateral = Math.abs(rx * fz - rz * fx);
-        const minGap = v.rig.halfLength + o.rig.halfLength + 0.55;
-        if (ahead > 0 && ahead < minGap + 1.15 && lateral < 0.56) {
-          if (ahead < minGap) {
+        const minGap = v.rig.halfLength + o.rig.halfLength + 0.62;
+        const laneHalfCone = isTurning || curIsIntersection ? v.rig.halfWidth + o.rig.halfWidth + 0.58 : v.rig.halfWidth + o.rig.halfWidth + 0.24;
+
+        // Forward bumper-to-bumper spacing
+        if (ahead > 0.05 && ahead < minGap + 1.45 && lateral < laneHalfCone) {
+          if (ahead <= minGap) {
             targetSpeed = 0;
+            if (nextIsIntersection && v.t <= stopT + 0.06) holdAtStopLine = true;
           } else {
-            const factor = (ahead - minGap) / 1.15;
-            targetSpeed = Math.min(targetSpeed, Math.min(v.maxSpeed * factor, o.speed + 0.35));
+            const factor = (ahead - minGap) / 1.45;
+            targetSpeed = Math.min(targetSpeed, Math.min(v.maxSpeed * factor, o.speed + 0.25));
+          }
+        }
+
+        // Before entering an intersection on green, wait if cross-traffic is still clearing the box
+        if (nextIsIntersection && !curIsIntersection && v.t > stopT - 0.16 && v.t <= stopT + 0.06) {
+          const otherInBox = o.gx === nextX && o.gz === nextZ;
+          const angleSep = Math.abs(shortestAngleDiff(v.heading, o.heading));
+          if (otherInBox && (angleSep > 0.6 || (ahead > 0 && distSq < 6.8))) {
+            targetSpeed = 0;
+            holdAtStopLine = true;
           }
         }
       }
 
       // Smooth acceleration & braking physics
       const prevSpeed = v.speed;
-      const accelRate = targetSpeed > v.speed ? 2.4 : 4.8;
+      const accelRate = targetSpeed > v.speed ? 2.5 : 5.4;
       v.speed += (targetSpeed - v.speed) * Math.min(1, dt * accelRate);
       if (v.speed < 0.03 && targetSpeed === 0) v.speed = 0;
 
       const decel = Math.max(0, prevSpeed - v.speed) / Math.max(0.008, dt);
-      const wantBrake = v.speed < 0.08 || decel > 0.75 ? 1 : 0;
+      const wantBrake = v.speed < 0.08 || decel > 0.65 ? 1 : 0;
       v.braking = THREE.MathUtils.damp(v.braking, wantBrake, 10, dt);
 
-      // Advance along quadratic Bezier tile curve
+      // Advance along quadratic Bezier tile curve (clamping strictly behind stop line while held)
       const approxCurveLen = isTurning ? TILE_SIZE * 0.9 : TILE_SIZE;
       const stepDist = v.speed * dt;
       v.t += stepDist / approxCurveLen;
+      if (holdAtStopLine && v.t > stopT && v.t < stopT + 0.08) {
+        v.t = stopT;
+        v.speed = 0;
+      }
 
       if (v.t >= 1) {
         v.t -= 1;
@@ -1851,23 +1930,71 @@ export class CityEngine {
       const c = gridToWorld(p.gx, p.gz);
 
       if (p.state === 'waitCross') {
-        // Stand naturally at zebra crosswalk edge & glance left/right until safe
+        // Queue neatly behind the curb at the zebra crosswalk & strictly obey walk signal!
         p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 0, 8, dt);
-        p.stateTimer -= dt;
-        const targetCrossHeading = Math.atan2(p.crossEndX - p.crossStartX, p.crossEndZ - p.crossStartZ);
+        const crossDX = p.crossEndX - p.crossStartX;
+        const crossDZ = p.crossEndZ - p.crossStartZ;
+        const crossDist = Math.max(0.5, Math.hypot(crossDX, crossDZ));
+        const targetCrossHeading = Math.atan2(crossDX, crossDZ);
         p.heading += shortestAngleDiff(p.heading, targetCrossHeading) * Math.min(1, dt * 8);
         p.worldY = THREE.MathUtils.damp(p.worldY, sidewalkY, 10, dt);
 
-        const movingNS = p.dir === 0 || p.dir === 2;
-        const pedSignalOpen = movingNS ? this.trafficPhase === 'red' : this.trafficPhase === 'green';
-        if (pedSignalOpen || p.stateTimer <= 0) {
+        // Orderly sidewalk queuing behind anyone ahead waiting at the same corner
+        let queueIdx = 0;
+        for (let oi = 0; oi < i; oi++) {
+          const o = this.pedestrians[oi];
+          if (
+            o.mesh.visible &&
+            o.state === 'waitCross' &&
+            o.gx === p.gx &&
+            o.gz === p.gz &&
+            o.dir === p.dir &&
+            o.side === p.side
+          ) {
+            queueIdx++;
+          }
+        }
+        const qOff = queueIdx * 0.36;
+        p.worldX = THREE.MathUtils.damp(p.worldX, p.crossStartX - d.dx * qOff, 8, dt);
+        p.worldZ = THREE.MathUtils.damp(p.worldZ, p.crossStartZ - d.dz * qOff, 8, dt);
+
+        // Strictly obey walk signal for the exact roadway axis being crossed
+        const pedSignalOpen = p.crossAxis === 'ns' ? this.trafficPhase === 'ew_green' : this.trafficPhase === 'ns_green';
+        const estCrossTime = crossDist / (p.speed * 1.22);
+        const enoughGreenLeft = this.trafficPhaseRemaining >= estCrossTime + 0.45;
+
+        // Also check no moving vehicle is sweeping across this crosswalk right now
+        let roadClear = true;
+        if (pedSignalOpen && enoughGreenLeft && queueIdx === 0) {
+          const cxMid = (p.crossStartX + p.crossEndX) * 0.5;
+          const czMid = (p.crossStartZ + p.crossEndZ) * 0.5;
+          for (let vi = 0; vi < this.vehicles.length; vi++) {
+            const v = this.vehicles[vi];
+            if (!v.mesh.visible || v.speed < 0.25) continue;
+            const dxV = cxMid - v.worldX;
+            const dzV = czMid - v.worldZ;
+            const distV = Math.hypot(dxV, dzV);
+            if (distV < v.rig.halfLength + 2.2) {
+              const vfx = Math.sin(v.heading);
+              const vfz = Math.cos(v.heading);
+              const movingToward = dxV * vfx + dzV * vfz > -0.35;
+              if (movingToward) {
+                roadClear = false;
+                break;
+              }
+            }
+          }
+        }
+
+        // Front-of-queue pedestrian steps off curb ONLY on open walk signal + clear road (zero jaywalking!)
+        if (pedSignalOpen && enoughGreenLeft && roadClear && queueIdx === 0) {
           p.state = 'cross';
           p.t = 0;
         }
       } else if (p.state === 'cross') {
         // Brisk natural crossing over zebra crosswalk onto opposite sidewalk
         p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 1, 9, dt);
-        const crossSpeed = p.speed * 1.18;
+        const crossSpeed = p.speed * 1.22;
         const crossDist = Math.max(0.5, Math.hypot(p.crossEndX - p.crossStartX, p.crossEndZ - p.crossStartZ));
         const crossStep = crossSpeed * dt;
         const singleStrideLen = Math.max(0.14, 2 * p.rig.hipBaseY * p.rig.heightScale * Math.sin(p.rig.strideAmp));
@@ -1883,8 +2010,8 @@ export class CityEngine {
         p.heading += shortestAngleDiff(p.heading, ch) * Math.min(1, dt * 10);
 
         if (p.t >= 1) {
-          p.side = p.side === 1 ? -1 : 1;
-          p.t = 0.92;
+          p.side = p.crossEndSide;
+          p.t = p.crossEndT;
           p.state = 'walk';
         }
       } else if (p.state === 'enterPause') {
@@ -1894,7 +2021,6 @@ export class CityEngine {
         p.walkBlend = THREE.MathUtils.damp(p.walkBlend, enterPhase > 0.1 ? 0.3 : 0, 8, dt);
         p.mesh.visible = true;
         const baseScale = p.stateTimer > 0.9 && p.stateTimer < 2.1 ? 0.01 : 1;
-        // Hide softly inside shop doorway during peak pause
         p.rig.shadowMesh.visible = baseScale > 0.5;
         p.rig.hips.visible = baseScale > 0.5;
 
@@ -1904,15 +2030,28 @@ export class CityEngine {
           p.state = 'walk';
         }
       } else {
-        // Natural stroll along concrete sidewalk edge
-        p.walkBlend = THREE.MathUtils.damp(p.walkBlend, 1, 8, dt);
-        const walkStep = p.speed * dt;
+        // Respect spacing behind pedestrians ahead on the same sidewalk
+        let paceMult = 1;
+        for (let oi = 0; oi < this.pedestrians.length; oi++) {
+          if (oi === i) continue;
+          const o = this.pedestrians[oi];
+          if (!o.mesh.visible || o.gx !== p.gx || o.gz !== p.gz || o.dir !== p.dir || o.side !== p.side) continue;
+          if (o.state === 'enterPause') continue;
+          const distAhead = (o.worldX - p.worldX) * d.dx + (o.worldZ - p.worldZ) * d.dz;
+          if (distAhead > 0.02 && distAhead < 0.52) {
+            paceMult = o.state === 'waitCross' ? 0 : Math.min(paceMult, (distAhead - 0.30) / 0.22);
+          }
+        }
+        paceMult = Math.max(0, Math.min(1, paceMult));
+
+        p.walkBlend = THREE.MathUtils.damp(p.walkBlend, paceMult, 8, dt);
+        const walkStep = p.speed * paceMult * dt;
         const singleStrideLen = Math.max(0.14, 2 * p.rig.hipBaseY * p.rig.heightScale * Math.sin(p.rig.strideAmp));
         p.t += walkStep / TILE_SIZE;
         p.walkPhase += (walkStep / singleStrideLen) * Math.PI;
 
         // Occasional natural shop/entrance stop on mid-block non-bridge tiles
-        if (!isBridge && p.t > 0.45 && p.t < 0.50 && Math.random() < dt * 0.65) {
+        if (!isBridge && paceMult > 0.5 && p.t > 0.45 && p.t < 0.50 && Math.random() < dt * 0.65) {
           const outGx = p.gx + -d.dz * p.side;
           const outGz = p.gz + d.dx * p.side;
           const adjBld = this.gridOccupancy.get(`${outGx},${outGz}`);
@@ -1929,19 +2068,39 @@ export class CityEngine {
           const nextZ = p.gz + d.dz;
           const canContinue = this.roadLookup.has(`${nextX},${nextZ}`);
           const nc = this.roadNeighborCount(p.gx, p.gz);
+          const nextNc = canContinue ? this.roadNeighborCount(nextX, nextZ) : 0;
 
-          if (nc >= 3 && !isBridge && Math.random() < 0.34) {
-            // Queue cleanly at corner crosswalk to cross over to opposite pavement
-            const sx = c.wx + d.dx * (hs - 0.35) + -d.dz * p.side * swOff;
-            const sz = c.wz + d.dz * (hs - 0.35) + d.dx * p.side * swOff;
-            const ex = c.wx + d.dx * (hs - 0.35) - -d.dz * p.side * swOff;
-            const ez = c.wz + d.dz * (hs - 0.35) - d.dx * p.side * swOff;
-            p.crossStartX = sx;
-            p.crossStartZ = sz;
-            p.crossEndX = ex;
-            p.crossEndZ = ez;
+          if (nc >= 3 && !isBridge && Math.random() < 0.36) {
+            // Queue cleanly behind curb at zebra crosswalk across the current road arm
+            const cwInset = isAvenue ? TILE_SIZE * 0.40 : TILE_SIZE * 0.335;
+            p.crossStartX = c.wx + d.dx * cwInset + -d.dz * p.side * swOff;
+            p.crossStartZ = c.wz + d.dz * cwInset + d.dx * p.side * swOff;
+            p.crossEndX = c.wx + d.dx * cwInset - -d.dz * p.side * swOff;
+            p.crossEndZ = c.wz + d.dz * cwInset - d.dx * p.side * swOff;
+            p.crossAxis = p.dir === 0 || p.dir === 2 ? 'ns' : 'ew';
+            p.crossEndSide = p.side === 1 ? -1 : 1;
+            p.crossEndT = 0.90;
             p.state = 'waitCross';
-            p.stateTimer = 3.8 + Math.random() * 1.5;
+            p.stateTimer = 0;
+            p.t = 0;
+          } else if (canContinue && nextNc >= 3) {
+            // Approaching an intersection straight ahead: stop at the near curb & obey WALK signal before crossing the perpendicular road!
+            const nextTileData = this.gridOccupancy.get(`${nextX},${nextZ}`);
+            const nextIsAve = nextTileData?.type === 'avenue';
+            const nextSwOff = nextIsAve ? 1.78 : 1.62;
+            const nextCwInset = nextIsAve ? TILE_SIZE * 0.40 : TILE_SIZE * 0.335;
+            const ncWorld = gridToWorld(nextX, nextZ);
+            p.gx = nextX;
+            p.gz = nextZ;
+            p.crossStartX = ncWorld.wx - d.dx * nextCwInset + -d.dz * p.side * nextSwOff;
+            p.crossStartZ = ncWorld.wz - d.dz * nextCwInset + d.dx * p.side * nextSwOff;
+            p.crossEndX = ncWorld.wx + d.dx * nextCwInset + -d.dz * p.side * nextSwOff;
+            p.crossEndZ = ncWorld.wz + d.dz * nextCwInset + d.dx * p.side * nextSwOff;
+            p.crossAxis = p.dir === 0 || p.dir === 2 ? 'ew' : 'ns';
+            p.crossEndSide = p.side;
+            p.crossEndT = 0.92;
+            p.state = 'waitCross';
+            p.stateTimer = 0;
             p.t = 0;
           } else if (canContinue) {
             p.gx = nextX;
@@ -1997,22 +2156,49 @@ export class CityEngine {
   }
 
   private updateTrafficLights() {
-    const cycle = this.elapsed % 12;
-    if (cycle < 5.0) {
-      this.trafficPhase = 'green';
-      this.materials.trafficGreen.emissiveIntensity = 1.35;
-      this.materials.trafficAmber.emissiveIntensity = 0.12;
-      this.materials.trafficRed.emissiveIntensity = 0.15;
-    } else if (cycle < 6.4) {
-      this.trafficPhase = 'amber';
-      this.materials.trafficGreen.emissiveIntensity = 0.12;
-      this.materials.trafficAmber.emissiveIntensity = 1.35;
-      this.materials.trafficRed.emissiveIntensity = 0.15;
+    // 16.0s two-axis cycle with dedicated all-red clearance windows
+    const cycle = this.elapsed % 16.0;
+    const setNS = (r: number, a: number, g: number) => {
+      this.materials.trafficRed.emissiveIntensity = r;
+      this.materials.trafficAmber.emissiveIntensity = a;
+      this.materials.trafficGreen.emissiveIntensity = g;
+    };
+    const setEW = (r: number, a: number, g: number) => {
+      this.materials.trafficEWRed.emissiveIntensity = r;
+      this.materials.trafficEWAmber.emissiveIntensity = a;
+      this.materials.trafficEWGreen.emissiveIntensity = g;
+    };
+
+    if (cycle < 5.2) {
+      this.trafficPhase = 'ns_green';
+      this.trafficPhaseRemaining = 5.2 - cycle;
+      setNS(0.14, 0.12, 1.45);
+      setEW(1.45, 0.12, 0.12);
+    } else if (cycle < 6.8) {
+      this.trafficPhase = 'ns_amber';
+      this.trafficPhaseRemaining = 6.8 - cycle;
+      setNS(0.14, 1.45, 0.12);
+      setEW(1.45, 0.12, 0.12);
+    } else if (cycle < 8.0) {
+      this.trafficPhase = 'all_red_1';
+      this.trafficPhaseRemaining = 8.0 - cycle;
+      setNS(1.45, 0.12, 0.12);
+      setEW(1.45, 0.12, 0.12);
+    } else if (cycle < 13.2) {
+      this.trafficPhase = 'ew_green';
+      this.trafficPhaseRemaining = 13.2 - cycle;
+      setNS(1.45, 0.12, 0.12);
+      setEW(0.14, 0.12, 1.45);
+    } else if (cycle < 14.8) {
+      this.trafficPhase = 'ew_amber';
+      this.trafficPhaseRemaining = 14.8 - cycle;
+      setNS(1.45, 0.12, 0.12);
+      setEW(0.14, 1.45, 0.12);
     } else {
-      this.trafficPhase = 'red';
-      this.materials.trafficGreen.emissiveIntensity = 0.12;
-      this.materials.trafficAmber.emissiveIntensity = 0.12;
-      this.materials.trafficRed.emissiveIntensity = 1.35;
+      this.trafficPhase = 'all_red_2';
+      this.trafficPhaseRemaining = 16.0 - cycle;
+      setNS(1.45, 0.12, 0.12);
+      setEW(1.45, 0.12, 0.12);
     }
   }
 

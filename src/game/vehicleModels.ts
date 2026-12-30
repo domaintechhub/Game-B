@@ -65,13 +65,21 @@ function createLoftedBody(sections: LoftSection[]): THREE.BufferGeometry {
   const uvs: number[] = [];
   const indices: number[] = [];
 
+  const zMin = sections[0].z;
+  const zSpan = Math.max(0.01, sections[n - 1].z - zMin);
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const s of sections) {
+    yMin = Math.min(yMin, s.yBot);
+    yMax = Math.max(yMax, s.yTop + (s.crown ?? 0.018));
+  }
+  const ySpan = Math.max(0.01, yMax - yMin);
+
   for (let i = 0; i < n; i++) {
     const s = sections[i];
     const crown = s.crown ?? 0.018;
     const lift = s.botLift ?? 0;
-    const v = n > 1 ? i / (n - 1) : 0;
 
-    // Slight smooth rounding along sides
     const ring: [number, number, number][] = [
       [0, s.yBot + lift, s.z],
       [s.wBot, s.yBot + lift * 0.6, s.z],
@@ -86,11 +94,14 @@ function createLoftedBody(sections: LoftSection[]): THREE.BufferGeometry {
     ];
 
     for (let j = 0; j < ringLen; j++) {
-      positions.push(ring[j][0], ring[j][1], ring[j][2]);
-      uvs.push(j / (ringLen - 1), v);
+      const [rx, ry, rz] = ring[j];
+      positions.push(rx, ry, rz);
+      // Planar side-view UVs so Matatu, Bus, Ambulance & Police liveries read upright on both flanks!
+      uvs.push((rz - zMin) / zSpan, (ry - yMin) / ySpan);
     }
   }
 
+  // Outward CCW winding order: (b-a) x (c-a) points OUTWARD (+X on right side, -X on left side, +Y on roof)
   for (let i = 0; i < n - 1; i++) {
     const r0 = i * ringLen;
     const r1 = (i + 1) * ringLen;
@@ -100,30 +111,30 @@ function createLoftedBody(sections: LoftSection[]): THREE.BufferGeometry {
       const b = r0 + jn;
       const c = r1 + jn;
       const d = r1 + j;
-      indices.push(a, c, b);
-      indices.push(a, d, c);
+      indices.push(a, b, c);
+      indices.push(a, c, d);
     }
   }
 
-  // Cap rear (i = 0)
+  // Cap rear (i = 0, outward normal -Z)
   const rearCenterIdx = positions.length / 3;
   const rs = sections[0];
   positions.push(0, (rs.yBot + rs.yTop) * 0.5, rs.z);
-  uvs.push(0.5, 0.5);
+  uvs.push(0.02, 0.5);
   for (let j = 0; j < ringLen; j++) {
     const jn = (j + 1) % ringLen;
-    indices.push(rearCenterIdx, j, jn);
+    indices.push(rearCenterIdx, jn, j);
   }
 
-  // Cap front (i = n - 1)
+  // Cap front (i = n - 1, outward normal +Z)
   const frontCenterIdx = positions.length / 3;
   const fs = sections[n - 1];
   const fBase = (n - 1) * ringLen;
   positions.push(0, (fs.yBot + fs.yTop) * 0.5, fs.z);
-  uvs.push(0.5, 0.5);
+  uvs.push(0.98, 0.5);
   for (let j = 0; j < ringLen; j++) {
     const jn = (j + 1) % ringLen;
-    indices.push(frontCenterIdx, fBase + jn, fBase + j);
+    indices.push(frontCenterIdx, fBase + j, fBase + jn);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -405,107 +416,112 @@ export function createVehicleLibrary(maxAnisotropy: number): VehicleLibrary {
     }),
   );
 
-  // Realistic PBR automotive materials (NO cartoon outlines!)
+  // Clean satin-matte automotive materials (zero glare/shine, solid opaque dark windows!)
   const tireMat = track(
     new THREE.MeshStandardMaterial({
       color: '#1b1d1f',
-      roughness: 0.88,
-      metalness: 0.05,
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.25,
     }),
   );
   const rimAlloyMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#d4d8dd',
-      roughness: 0.22,
-      metalness: 0.82,
+      color: '#c8cdd2',
+      roughness: 0.44,
+      metalness: 0.35,
+      envMapIntensity: 0.4,
     }),
   );
   const rimDarkMat = track(
     new THREE.MeshStandardMaterial({
       color: '#2c3035',
-      roughness: 0.36,
-      metalness: 0.72,
+      roughness: 0.58,
+      metalness: 0.25,
+      envMapIntensity: 0.3,
     }),
   );
   const brakeDiscMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#6e7378',
-      roughness: 0.38,
-      metalness: 0.78,
+      color: '#5a5f64',
+      roughness: 0.55,
+      metalness: 0.35,
+      envMapIntensity: 0.3,
     }),
   );
   const wheelWellMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#0f1012',
+      color: '#141517',
       roughness: 0.96,
-      metalness: 0.02,
+      metalness: 0.0,
+      envMapIntensity: 0.1,
     }),
   );
   const trimBlackMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#1e2024',
-      roughness: 0.56,
-      metalness: 0.12,
+      color: '#1f2226',
+      roughness: 0.72,
+      metalness: 0.06,
+      envMapIntensity: 0.2,
     }),
   );
   const chromeMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#eef1f4',
-      roughness: 0.12,
-      metalness: 0.95,
+      color: '#d4d8dc',
+      roughness: 0.36,
+      metalness: 0.45,
+      envMapIntensity: 0.45,
     }),
   );
   const grilleMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#16181c',
-      roughness: 0.68,
-      metalness: 0.25,
+      color: '#191b1f',
+      roughness: 0.78,
+      metalness: 0.08,
+      envMapIntensity: 0.18,
     }),
   );
-  // Realistic tinted automotive safety glass catching sky/environment reflections!
+  // Solid opaque matte-satin charcoal glass (NO interior visibility, NO shiny mirror glare!)
   const glassMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: '#16222c',
-      roughness: 0.07,
-      metalness: 0.22,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      reflectivity: 0.95,
-      envMapIntensity: 1.45,
+    new THREE.MeshStandardMaterial({
+      color: '#262d36',
+      roughness: 0.68,
+      metalness: 0.05,
+      envMapIntensity: 0.2,
     }),
   );
   const glassRearMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: '#101820',
-      roughness: 0.08,
-      metalness: 0.24,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      envMapIntensity: 1.35,
+    new THREE.MeshStandardMaterial({
+      color: '#1e242c',
+      roughness: 0.72,
+      metalness: 0.05,
+      envMapIntensity: 0.18,
     }),
   );
   const headlightHousingMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#cfd4da',
-      roughness: 0.16,
-      metalness: 0.88,
+      color: '#bfc5cb',
+      roughness: 0.45,
+      metalness: 0.32,
+      envMapIntensity: 0.35,
     }),
   );
   const reverseLightMat = track(
     new THREE.MeshStandardMaterial({
       color: '#eceef0',
       emissive: '#ffffff',
-      emissiveIntensity: 0.18,
-      roughness: 0.18,
-      metalness: 0.2,
+      emissiveIntensity: 0.14,
+      roughness: 0.48,
+      metalness: 0.05,
     }),
   );
   const amberLightMat = track(
     new THREE.MeshStandardMaterial({
       color: '#df8c16',
       emissive: '#f59e0b',
-      emissiveIntensity: 0.22,
-      roughness: 0.24,
+      emissiveIntensity: 0.18,
+      roughness: 0.48,
+      metalness: 0.05,
     }),
   );
   const plateWhiteTex = [
@@ -532,17 +548,16 @@ export function createVehicleLibrary(maxAnisotropy: number): VehicleLibrary {
     track(new THREE.MeshStandardMaterial({ map: t, roughness: 0.42, metalness: 0.12 })),
   );
 
-  // Side livery textures
+  // Side livery textures (clean satin-matte finish, no plastic glare!)
   const matatuSideMats = [0, 1, 2].map((v) => {
     const tex = track(createMatatuSideTexture(v));
     tex.anisotropy = maxAnisotropy;
     return track(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: 0.32,
-        metalness: 0.18,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.12,
+        roughness: 0.66,
+        metalness: 0.05,
+        envMapIntensity: 0.28,
       }),
     );
   });
@@ -550,35 +565,32 @@ export function createVehicleLibrary(maxAnisotropy: number): VehicleLibrary {
     const tex = track(createBusSideTexture(v));
     tex.anisotropy = maxAnisotropy;
     return track(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: 0.34,
-        metalness: 0.16,
-        clearcoat: 0.78,
-        clearcoatRoughness: 0.14,
+        roughness: 0.68,
+        metalness: 0.05,
+        envMapIntensity: 0.28,
       }),
     );
   });
   const ambTex = track(createEmergencySideTexture(true));
   ambTex.anisotropy = maxAnisotropy;
   const ambSideMat = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       map: ambTex,
-      roughness: 0.28,
-      metalness: 0.14,
-      clearcoat: 0.88,
-      clearcoatRoughness: 0.1,
+      roughness: 0.62,
+      metalness: 0.04,
+      envMapIntensity: 0.28,
     }),
   );
   const polTex = track(createEmergencySideTexture(false));
   polTex.anisotropy = maxAnisotropy;
   const polSideMat = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       map: polTex,
-      roughness: 0.26,
-      metalness: 0.24,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.09,
+      roughness: 0.62,
+      metalness: 0.06,
+      envMapIntensity: 0.28,
     }),
   );
   const truckBoxTex = track(createTruckBoxTexture());
@@ -586,75 +598,71 @@ export function createVehicleLibrary(maxAnisotropy: number): VehicleLibrary {
   const truckBoxMat = track(
     new THREE.MeshStandardMaterial({
       map: truckBoxTex,
-      roughness: 0.44,
-      metalness: 0.28,
+      roughness: 0.68,
+      metalness: 0.1,
+      envMapIntensity: 0.28,
     }),
   );
   const tarpMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: '#345242',
-      roughness: 0.88,
+    new THREE.MeshStandardMaterial({
+      color: '#3c5a49',
+      roughness: 0.9,
       metalness: 0.0,
-      sheen: 0.35,
+      envMapIntensity: 0.2,
     }),
   );
   const matatuRoofBlueMat = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: '#1b76bc',
-      roughness: 0.30,
-      metalness: 0.22,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.12,
+      roughness: 0.66,
+      metalness: 0.06,
+      envMapIntensity: 0.28,
     }),
   );
   const matatuYellowMat = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: '#ebb31a',
-      roughness: 0.32,
-      metalness: 0.16,
-      clearcoat: 0.82,
-      clearcoatRoughness: 0.12,
+      roughness: 0.66,
+      metalness: 0.05,
+      envMapIntensity: 0.28,
     }),
   );
 
-  // Realistic clearcoat metallic car paint library (Kenyan street colors!)
+  // Clean satin-matte car paint palette (zero harsh specular glare!)
   const sedanColors = [
-    '#e8e6e0', // Toyota pearl white (matches After image!)
-    '#a6adb3', // Metallic silver (matches After image!)
+    '#e8e6e0', // Toyota pearl white
+    '#a8b0b8', // Cool silver
     '#5e656c', // Graphite slate
-    '#1c2736', // Deep midnight blue
-    '#7a1e24', // Burgundy wine
-    '#c4b8a2', // Champagne beige
-    '#1f2226', // Obsidian black
-    '#2a465c', // Steel blue
+    '#24384e', // Deep navy blue
+    '#7c2428', // Burgundy wine
+    '#b8a88d', // Champagne beige
+    '#26292e', // Charcoal black
+    '#345570', // Steel blue
   ];
   const suvColors = [
-    '#1a1d21', // Glossy obsidian black Prado (matches After image!)
+    '#22262c', // Charcoal black Prado
     '#eae8e3', // Pearl white Land Cruiser
-    '#4d5359', // Gunmetal grey
-    '#22332a', // Forest green
-    '#6b2126', // Maroon
-    '#8c8f91', // Metallic silver
+    '#535a61', // Gunmetal grey
+    '#294034', // Forest green
+    '#6e252a', // Maroon
+    '#92969a', // Silver
   ];
   const proboxColors = ['#e9e8e4', '#bfc3c6', '#d8d6cf'];
   const vanColors = ['#ecebe6', '#c5c9cc', '#2e4d6c', '#234a34'];
   const truckCabColors = ['#eeede9', '#1e4b7a', '#a82d24', '#c97e1c'];
-  const bikeColors = ['#a82020', '#183f72', '#1d2024', '#1d5d3d'];
+  const bikeColors = ['#a82020', '#183f72', '#23262b', '#1d5d3d'];
 
-  const paintCache = new Map<string, THREE.MeshPhysicalMaterial>();
-  const getPaint = (hex: string, metal = 0.42): THREE.MeshPhysicalMaterial => {
+  const paintCache = new Map<string, THREE.MeshStandardMaterial>();
+  const getPaint = (hex: string, metal = 0.08): THREE.MeshStandardMaterial => {
     const key = `${hex}_${metal}`;
     let m = paintCache.get(key);
     if (!m) {
       m = track(
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: hex,
-          roughness: 0.28,
-          metalness: metal,
-          clearcoat: 0.94,
-          clearcoatRoughness: 0.08,
-          reflectivity: 0.9,
-          envMapIntensity: 1.15,
+          roughness: 0.64,
+          metalness: Math.min(0.12, metal * 0.22),
+          envMapIntensity: 0.30,
         }),
       );
       paintCache.set(key, m);
@@ -664,34 +672,35 @@ export function createVehicleLibrary(maxAnisotropy: number): VehicleLibrary {
 
   // Motorcycle rider materials
   const riderHelmetMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: '#1b1d21',
-      roughness: 0.22,
-      metalness: 0.2,
-      clearcoat: 0.9,
+    new THREE.MeshStandardMaterial({
+      color: '#22262c',
+      roughness: 0.56,
+      metalness: 0.08,
+      envMapIntensity: 0.28,
     }),
   );
   const riderJacketMat = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: '#252b34',
-      roughness: 0.78,
+      roughness: 0.84,
       metalness: 0.02,
-      sheen: 0.35,
+      envMapIntensity: 0.18,
     }),
   );
   const riderVestMat = track(
     new THREE.MeshStandardMaterial({
       color: '#c9dc2d',
-      roughness: 0.65,
-      metalness: 0.04,
+      roughness: 0.72,
+      metalness: 0.02,
+      envMapIntensity: 0.2,
     }),
   );
   const riderDenimMat = track(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: '#2b3a4f',
-      roughness: 0.88,
+      roughness: 0.9,
       metalness: 0.0,
-      sheen: 0.25,
+      envMapIntensity: 0.15,
     }),
   );
   const riderSkinMat = track(
@@ -836,8 +845,8 @@ export function createVehicleLibrary(maxAnisotropy: number): VehicleLibrary {
 
   const addWheelWellRecess = (body: THREE.Group, x: number, y: number, z: number, r: number, depth = 0.08) => {
     const well = new THREE.Mesh(unitCylXGeo, wheelWellMat);
-    well.scale.set(depth, r * 1.12, r * 1.12);
-    well.position.set(x, y, z);
+    well.scale.set(depth * 0.42, r * 0.86, r * 0.86);
+    well.position.set(x * 0.88, y - r * 0.06, z);
     body.add(well);
   };
 
@@ -952,20 +961,20 @@ export function createVehicleLibrary(maxAnisotropy: number): VehicleLibrary {
 
     const headlightMat = track(
       new THREE.MeshStandardMaterial({
-        color: '#fffdf2',
+        color: '#f7f4e8',
         emissive: '#ffe9b8',
-        emissiveIntensity: 0.25,
-        roughness: 0.14,
-        metalness: 0.2,
+        emissiveIntensity: 0.22,
+        roughness: 0.46,
+        metalness: 0.06,
       }),
     );
     const taillightMat = track(
       new THREE.MeshStandardMaterial({
-        color: '#b81d18',
-        emissive: '#ef2323',
-        emissiveIntensity: 0.45,
-        roughness: 0.18,
-        metalness: 0.15,
+        color: '#b82520',
+        emissive: '#d62828',
+        emissiveIntensity: 0.32,
+        roughness: 0.48,
+        metalness: 0.05,
       }),
     );
 

@@ -9,6 +9,9 @@ export interface BuildingMaterialBank {
   trafficRed: THREE.MeshStandardMaterial;
   trafficAmber: THREE.MeshStandardMaterial;
   trafficGreen: THREE.MeshStandardMaterial;
+  trafficEWRed: THREE.MeshStandardMaterial;
+  trafficEWAmber: THREE.MeshStandardMaterial;
+  trafficEWGreen: THREE.MeshStandardMaterial;
   inkLine: THREE.LineBasicMaterial;
   inkLineSoft: THREE.LineBasicMaterial;
   dispose: () => void;
@@ -121,6 +124,9 @@ export function createBuildingMaterialBank(tex: ProceduralTextureLibrary, isSoft
   const trafficRed = track(new THREE.MeshStandardMaterial({ color: '#cf382c', emissive: '#ef4444', emissiveIntensity: 0.9, roughness: 0.35 }));
   const trafficAmber = track(new THREE.MeshStandardMaterial({ color: '#dfa12c', emissive: '#f59e0b', emissiveIntensity: 0.2, roughness: 0.35 }));
   const trafficGreen = track(new THREE.MeshStandardMaterial({ color: '#2b8a57', emissive: '#22c55e', emissiveIntensity: 0.9, roughness: 0.35 }));
+  const trafficEWRed = track(new THREE.MeshStandardMaterial({ color: '#cf382c', emissive: '#ef4444', emissiveIntensity: 0.9, roughness: 0.35 }));
+  const trafficEWAmber = track(new THREE.MeshStandardMaterial({ color: '#dfa12c', emissive: '#f59e0b', emissiveIntensity: 0.2, roughness: 0.35 }));
+  const trafficEWGreen = track(new THREE.MeshStandardMaterial({ color: '#2b8a57', emissive: '#22c55e', emissiveIntensity: 0.15, roughness: 0.35 }));
 
   return {
     emissiveMaterials,
@@ -128,6 +134,9 @@ export function createBuildingMaterialBank(tex: ProceduralTextureLibrary, isSoft
     trafficRed,
     trafficAmber,
     trafficGreen,
+    trafficEWRed,
+    trafficEWAmber,
+    trafficEWGreen,
     inkLine,
     inkLineSoft,
     getFacadeMat,
@@ -361,20 +370,30 @@ function addCurvedLamp(parent: THREE.Object3D, bank: BuildingMaterialBank, x: nu
   parent.add(head);
 }
 
-function addTrafficLight(parent: THREE.Object3D, bank: BuildingMaterialBank, x: number, z: number, rotY: number) {
+function addTrafficLight(
+  parent: THREE.Object3D,
+  bank: BuildingMaterialBank,
+  x: number,
+  z: number,
+  rotY: number,
+  axis: 'ns' | 'ew',
+) {
   const g = new THREE.Group();
   g.position.set(x, 0.1, z);
   g.rotation.y = rotY;
   addCyl(g, 0.034, 0.044, 1.08, 6, bank.darkSteel, 0, 0.54, 0, false, bank);
-  // Signature yellow pedestrian crossing push-button box (from Screenshot 1!)
+  // Signature yellow pedestrian crossing push-button box
   addBox(g, 0.08, 0.12, 0.06, bank.accentMustard, 0, 0.36, 0.045, false, true, bank);
   addBox(g, 0.56, 0.04, 0.04, bank.darkSteel, 0.26, 1.04, 0, false);
   addBox(g, 0.14, 0.29, 0.09, bank.darkSteel, 0.42, 0.93, 0, false, true, bank);
-  const rDot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), bank.trafficRed);
+  const redMat = axis === 'ns' ? bank.trafficRed : bank.trafficEWRed;
+  const ambMat = axis === 'ns' ? bank.trafficAmber : bank.trafficEWAmber;
+  const grnMat = axis === 'ns' ? bank.trafficGreen : bank.trafficEWGreen;
+  const rDot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), redMat);
   rDot.position.set(0.42, 1.01, 0.046);
-  const aDot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), bank.trafficAmber);
+  const aDot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), ambMat);
   aDot.position.set(0.42, 0.93, 0.046);
-  const gDot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), bank.trafficGreen);
+  const gDot = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), grnMat);
   gDot.position.set(0.42, 0.85, 0.046);
   g.add(rDot, aDot, gDot);
   parent.add(g);
@@ -494,9 +513,11 @@ export function buildRoadMesh(
     }
 
     if (count >= 3) {
-      addTrafficLight(g, bank, -s * 0.43, -s * 0.43, Math.PI * 0.25);
-      addTrafficLight(g, bank, s * 0.43, s * 0.43, -Math.PI * 0.75);
-      addCurvedLamp(g, bank, s * 0.44, -s * 0.44, -0.7, 0.7, 1.18);
+      // North/South facing signal pole + East/West facing signal pole with independent phases
+      addTrafficLight(g, bank, -s * 0.43, -s * 0.43, 0, 'ns');
+      addTrafficLight(g, bank, s * 0.43, s * 0.43, Math.PI, 'ns');
+      addTrafficLight(g, bank, s * 0.43, -s * 0.43, -Math.PI * 0.5, 'ew');
+      addTrafficLight(g, bank, -s * 0.43, s * 0.43, Math.PI * 0.5, 'ew');
     } else {
       addCurvedLamp(g, bank, s * 0.43, -s * 0.43, -0.7, 0.7, 1.05);
     }
